@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+/* ───────── Design tokens (single source of truth; copy this block + tokens in config/site.ts to port) ───────── */
+@theme {
+  --color-paper: #fbf8f3;
+  --color-paper-2: #f3eee6;
+  --color-ink: #1c1526;
+  --color-ink-2: #55496a;
+  --color-ink-3: #8a8099;
+  --color-violet: #7c3aed;
+  --color-violet-deep: #4c1d95;
+  --color-night: #170f26;
+  --color-wash: #f3edfc;
+  --color-amber: #f5a623;
+  --color-rust: #c2410c;
+  --color-line: rgb(28 21 38 / 0.12);
+
+  --font-serif: var(--font-instrument), "Times New Roman", serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-hand: var(--font-caveat), cursive;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html { background: var(--color-paper); color: var(--color-ink); scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { font-family: var(--font-sans); font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; min-height: 100dvh; overflow-x: clip; }
+::selection { background: var(--color-violet); color: #fff; }
+:focus-visible { outline: 2px solid var(--color-violet); outline-offset: 3px; border-radius: 4px; }
+
+.display { text-wrap: balance; font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.02em; line-height: 0.98; }
+.eyebrow { font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; color: var(--color-ink-2); }
+.hand { font-family: var(--font-hand); font-weight: 600; color: var(--color-rust); }
+.wrap { width: min(100% - 2.5rem, 76rem); margin-inline: auto; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* masked line reveal helper */
+.mask { display: block; overflow: hidden; padding-bottom: 0.12em; margin-bottom: -0.12em; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
+
+/* custom range for video scrubber */
+input[type="range"].scrub { -webkit-appearance: none; appearance: none; background: transparent; height: 20px; cursor: pointer; width: 100%; }
+input[type="range"].scrub::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(to right, #fff var(--p,0%), rgb(255 255 255 / .28) var(--p,0%)); border-radius: 2px; }
+input[type="range"].scrub::-moz-range-track { height: 3px; background: rgb(255 255 255 / .28); border-radius: 2px; }
+input[type="range"].scrub::-moz-range-progress { height: 3px; background: #fff; }
+input[type="range"].scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%; background: #fff; margin-top: -5px; }
+input[type="range"].scrub::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; }

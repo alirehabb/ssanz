@@ -1,0 +1,88 @@
+import type { FunnelConfig } from "./types";
+import { LINKS } from "./shared";
+
+export const b2b: FunnelConfig = {
+  id: "b2b",
+  route: "/schools",
+  audience: "schools",
+  brandLabel: "Flintolabs for Schools",
+  hero: {
+    eyebrow: "Flintolabs for schools",
+    headline: ["Bring real-world AI", "experience into"],
+    emphasis: "your school.",
+    supporting: "Give students the opportunity to build real products, solve meaningful problems, and work alongside experienced industry mentors through a hands-on AI residency.",
+    cta: "Explore a school partnership",
+    microcopy: "Nine short questions · about three minutes · then choose a time",
+  },
+  vsl: { src: undefined, captionsSrc: undefined, title: "Practical AI education, built around real work", kicker: "For heads of school and academic leaders", posterVariant: "institutional" },
+  journey: {
+    eyebrow: "The residency model",
+    title: "Idea to working product, with the work documented along the way.",
+    stages: [
+      { key: "Idea", label: "Idea", line: "Students choose a real problem to solve, framed with a mentor rather than a worksheet." },
+      { key: "Build", label: "Build", line: "They build with AI as a coworker, directing it and accountable for the result." },
+      { key: "Validate", label: "Validate", line: "Testing with real users and structured mentor review. Feedback becomes part of the record." },
+      { key: "Ship", label: "Ship", line: "A working product, published. A portfolio your school can point to." },
+      { key: "Present", label: "Present", line: "Students present to the people who set the problem, building a documented body of work." },
+    ],
+  },
+  application: {
+    calendarUrlEnv: "B2B",
+    intro: { title: "Tell us about your institution.", body: "A few short questions so the partnership conversation is relevant from the first minute. About three minutes.", cta: "Begin" },
+    booking: { title: "Choose a time for a partnership discussion.", body: "A conversation with the Flintolabs team about whether and how a residency could work for your students. Formats and pricing are discussed, not presumed." },
+    questions: [
+      { id: "type", kind: "single", title: "What type of institution do you represent?", autoAdvance: true,
+        options: [
+          { value: "independent", label: "Independent or private school" }, { value: "boarding", label: "Boarding school" },
+          { value: "international", label: "International school" }, { value: "gt", label: "Gifted and talented program" },
+          { value: "network", label: "School network or group" }, { value: "other", label: "Other educational institution" },
+        ] },
+      { id: "campuses", kind: "single", title: "How many campuses or schools are in the network?", autoAdvance: true,
+        showIf: (a) => a.type === "network",
+        options: [{ value: "2-3", label: "2–3" }, { value: "4-10", label: "4–10" }, { value: "10+", label: "More than 10" }] },
+      { id: "role", kind: "single", title: "What is your role?", autoAdvance: true,
+        options: [
+          { value: "head", label: "Head of school or principal" }, { value: "innovation", label: "Director of innovation or technology" },
+          { value: "curriculum", label: "Curriculum or academic director" }, { value: "admin", label: "School administrator" }, { value: "other", label: "Another role" },
+        ] },
+      { id: "roleOther", kind: "text", title: "What’s your role?", optional: false, maxLength: 80, placeholder: "e.g. Dean of studies",
+        showIf: (a) => a.role === "other" },
+      { id: "size", kind: "single", title: "How many students does your institution serve?", autoAdvance: true,
+        options: [{ value: "<200", label: "Under 200" }, { value: "200-500", label: "200–500" }, { value: "500-1000", label: "500–1,000" }, { value: "1000-2500", label: "1,000–2,500" }, { value: "2500+", label: "More than 2,500" }] },
+      { id: "grades", kind: "single", title: "Which grade levels are you interested in?", help: "The residency is designed for grades 6–12.", autoAdvance: true,
+        options: [{ value: "6-8", label: "Middle school (6–8)" }, { value: "9-12", label: "High school (9–12)" }, { value: "6-12", label: "Both" }, { value: "unsure", label: "Not sure yet" }] },
+      { id: "initiative", kind: "single", title: "What type of initiative are you exploring?", autoAdvance: true,
+        options: [
+          { value: "after-school", label: "After-school AI residency" }, { value: "curriculum", label: "Curriculum integration" },
+          { value: "gt", label: "Gifted and talented program" }, { value: "pilot", label: "Pilot program" },
+          { value: "school-wide", label: "School-wide initiative" }, { value: "exploring", label: "Exploring options" },
+        ] },
+      { id: "participants", kind: "single", title: "Approximately how many students might participate initially?", help: "A rough range is fine.", autoAdvance: true,
+        options: [{ value: "<20", label: "Fewer than 20" }, { value: "20-50", label: "20–50" }, { value: "50-150", label: "50–150" }, { value: "150+", label: "More than 150" }, { value: "unsure", label: "Not sure yet" }] },
+      { id: "timeframe", kind: "single", title: "What is your expected implementation timeframe?", autoAdvance: true,
+        options: [{ value: "3m", label: "Within three months" }, { value: "term", label: "Next school term" }, { value: "year", label: "Next academic year" }, { value: "exploring", label: "Just exploring" }] },
+      { id: "contact", kind: "fields", title: "Where should we send the details?", submit: true,
+        fields: [
+          { name: "institution", label: "Institution name", type: "text", required: true, autoComplete: "organization" },
+          { name: "website", label: "Institution website", type: "url", required: true, placeholder: "school.edu", autoComplete: "url" },
+          { name: "name", label: "Your name", type: "text", required: true, autoComplete: "name" },
+          { name: "email", label: "Work email", type: "email", required: true, autoComplete: "email" },
+          { name: "phone", label: "Phone (optional)", type: "tel", autoComplete: "tel" },
+        ],
+        consent: { text: "I agree that Flintolabs and its marketing partner SSANZ Growth AI may contact me about a school partnership. I can opt out at any time." } },
+    ],
+  },
+  confirmation: {
+    eyebrow: "Discussion scheduled",
+    title: (n) => (n ? `Thank you, ${n}.` : "Thank you."),
+    steps: [
+      { title: "Confirmation in your inbox", body: "A calendar invitation is on its way from the booking tool you just used." },
+      { title: "We review your context", body: "The Flintolabs team will read your answers so the discussion is specific to your institution." },
+      { title: "A partnership conversation", body: "Exploratory and unhurried, with the right people from your side welcome to join." },
+    ],
+    agenda: { title: "What we’ll discuss", items: ["Potential program formats, from an after-school residency to a school-wide initiative", "Student participation: who, how many, and at which grade levels", "Implementation requirements and how the residency could sit alongside your academic programs", "Institutional pricing, which is shaped to the arrangement rather than listed", "Documentation of student work and what your school could showcase"] },
+    prepare: { title: "How to prepare", items: ["Think about which students would benefit most, and where the schedule has room", "Bring any colleagues who would be involved in a decision", "Note your goals for the initiative and any constraints we should know about"] },
+    explore: { title: "In the meantime, see the work", body: "Student-built products and Demo Day pitches from the existing residency.",
+      links: [{ label: "Browse the student marketplace", href: LINKS.marketplace }, { label: "Watch a Demo Day pitch", href: LINKS.demoDay }] },
+  },
+};
