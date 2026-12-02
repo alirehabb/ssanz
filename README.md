@@ -1,59 +1,74 @@
 # Flintolabs acquisition funnels
 
-Two focused booking-funnel landing pages built on one shared engine (Next.js 15, TypeScript, Tailwind v4, Motion).
+Two focused booking-funnel landing pages on one shared engine (Next.js 15, TypeScript, Tailwind v4, Motion).
 
-| Funnel | Route | Confirmation |
-|---|---|---|
-| B2C, parents | `/parents` | `/parents/confirmed` |
-| B2B, schools | `/schools` | `/schools/confirmed` |
+| Funnel | Offer | Route | Confirmation |
+|---|---|---|---|
+| B2C, parents | Student AI residency (grades 6–12) | `/parents` | `/parents/confirmed` |
+| B2B, schools | Hands-on AI professional-development workshops for teachers at private, independent and boarding schools | `/schools` | `/schools/confirmed` |
 
-Each is a short landing page (opening statement, VSL, journey strip, student products, proof, CTA) that opens a full-screen,
-one-question-at-a-time application, then booking, then a personalised confirmation. `/` redirects to `/parents`.
+Each is a short landing page (opening statement, VSL, journey strip, proof, CTA) that opens a full-screen, one-question-at-a-time
+application, then booking, then a personalised confirmation. The school funnel contains no student products and no pricing. `/` redirects to `/parents`.
 
 ```bash
 npm i
 cp .env.example .env.local   # fill in real values
 npm run dev                  # http://localhost:3000/parents?cid=test&utm_source=ssanz
-npm test                     # validation + conditional-logic tests
-npm run build && npm start
+npm test                     # validation, conditional logic, calendar URL tests
+npm run e2e                  # builds, then drives BOTH funnels end to end (desktop + iPhone profile) against mock integrations
 ```
 
 ## Where things live
-- `src/config/b2c.ts`, `b2b.ts`: all copy, questions, conditional rules, confirmation content, VSL source.
-- `src/config/shared.ts`: verified Flintolabs facts (price, guarantee terms, college credit, founders, products, quotes). **One edit updates both funnels.**
-- `src/app/globals.css` (`@theme`): design tokens. Fonts are set in `src/app/layout.tsx` (Instrument Serif, Inter, Caveat).
-- `src/components/funnel/`: `Application.tsx` (shared engine), `Booking.tsx`, `Vsl.tsx`, `Journey.tsx`, `Products.tsx`, `Sections.tsx`, `Confirmation.tsx`.
-- `src/lib/`: `validate.ts` (shared by client and server), `attribution.ts`, `analytics.ts`, `calendar.ts`.
-- `src/app/api/lead/route.ts`: server-side submission endpoint.
+- `src/config/b2c.ts`, `b2b.ts`: copy, questions, conditional rules, confirmation content, VSL defaults.
+- `src/config/shared.ts`: verified Flintolabs facts (price, guarantee, college credit, founders, products, quotes).
+- `src/app/globals.css` (`@theme`): design tokens. Fonts in `src/app/layout.tsx`.
+- `src/components/funnel/`: `Application.tsx` (shared engine), `Booking.tsx`, `VslPlayer.tsx` (shared player), **`ParentsVsl.tsx` and `SchoolsVsl.tsx` (one dedicated component per VSL)**, `Journey.tsx`, `Products.tsx` (B2C only), `Sections.tsx`, `Confirmation.tsx`.
+- `src/lib/`: `validate.ts` (shared client/server), `attribution.ts`, `analytics.ts`, `calendar.ts`, `vsl.ts`.
+- `src/app/api/lead/route.ts`: lead endpoint. `supabase/funnel_leads.sql`: optional storage table. `e2e/`: end-to-end harness.
 
-To port into Flintolabs' site: copy `src/config`, `src/lib`, `src/components`, `src/app/api/lead`, the tokens in `globals.css`, `public/work`, and the two route folders. Dependencies: `next`, `react`, `motion`, Tailwind v4.
+## Dropping in the two VSLs
+Each funnel has its own component (`ParentsVsl`, `SchoolsVsl`). Set these (public, build-time) and rebuild; no code change:
 
-## Integration requirements (nothing below is invented; all values are yours to supply)
+| | B2C | B2B |
+|---|---|---|
+| MP4 (H.264, 16:9) | `NEXT_PUBLIC_VSL_URL_B2C` | `NEXT_PUBLIC_VSL_URL_B2B` |
+| WebM (optional, preferred when present) | `NEXT_PUBLIC_VSL_WEBM_URL_B2C` | `NEXT_PUBLIC_VSL_WEBM_URL_B2B` |
+| Poster frame, 1920×1080 (optional) | `NEXT_PUBLIC_VSL_POSTER_B2C` | `NEXT_PUBLIC_VSL_POSTER_B2B` |
+| Captions `.vtt` (optional) | `NEXT_PUBLIC_VSL_CAPTIONS_B2C` | `NEXT_PUBLIC_VSL_CAPTIONS_B2B` |
+
+Files can live in `public/vsl/` (then use `/vsl/parents.mp4`) or on a CDN. The player provides play/pause, scrub, mute, captions, fullscreen (incl. iOS),
+keyboard (Space/K, M, F, ←/→), buffering and load-failure states, and an end-card that opens the application. Until a file is set, Play shows a labelled **VSL placeholder**; nothing is faked.
+Analytics: `vsl_started`, `vsl_progress` (25/50/75), `vsl_completed` (95%).
+
+## Integrations: what is needed from Flintolabs
+Nothing below is invented. The funnels run without them (the application and booking steps work), but leads cannot be stored and bookings cannot be taken until they are set.
+
 | Need | Variable | Notes |
 |---|---|---|
-| Lead webhook | `LEAD_WEBHOOK_URL` (or `_B2C` / `_B2B`) | Server-only. Receives `flintolabs.lead.v1` JSON. In production the API returns 503 if unset, so leads are never silently dropped. |
-| Webhook signing | `LEAD_WEBHOOK_SECRET` | Optional HMAC-SHA256 in `x-flintolabs-signature: sha256=<hex>`. `LEAD_WEBHOOK_TOKEN` adds a Bearer header. |
-| Calendars | `NEXT_PUBLIC_CALENDAR_URL_B2C` / `_B2B` | **Inlined at build time**, so set before `npm run build`. Calendly auto-detects bookings; other tools use the "I've booked my time" button. Unset → visitor sees "we'll email you" and the booking status is `requested`. |
-| Analytics | `NEXT_PUBLIC_GTM_ID` | Optional. Events are pushed to `dataLayer` as `flinto_*` and also dispatched as a `flinto:event` DOM event. |
-| VSL | `vsl.src` (+ `captionsSrc`) in each funnel config | Until set, Play shows a clearly labelled **VSL placeholder**. No footage is fabricated. |
+| **Lead storage** (at least one) | `LEAD_WEBHOOK_URL` (or `_B2C` / `_B2B`) and/or `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | Server-only. If neither is set, production **refuses** submissions (503) rather than silently dropping leads. With both set, a lead is stored if either accepts it. Run `supabase/funnel_leads.sql` for the Supabase table (RLS on, no public policies). |
+| Webhook signing | `LEAD_WEBHOOK_SECRET`, `LEAD_WEBHOOK_TOKEN` | Optional. HMAC-SHA256 in `x-flintolabs-signature: sha256=<hex>`; Bearer token. |
+| **Calendars** | `NEXT_PUBLIC_CALENDAR_URL_B2C` / `_B2B` | **Inlined at build time**; set before `npm run build`. Calendly: bookings auto-detected, visitor prefilled, campaign + UTM passed through. Other tools: embed works and the visitor confirms with "I've booked my time". Unset → "we'll email you", booking status `requested`. |
+| Analytics | `NEXT_PUBLIC_GTM_ID` **or** `NEXT_PUBLIC_GA4_ID` | Pick one. Events are pushed to `dataLayer` as `flinto_*`; ad-platform conversions (Google Ads, Meta, LinkedIn) are mapped in GTM to `flinto_booking_completed`. |
+| VSLs | see above | Supplied separately. |
 
-### Lead payload
-Sent twice per lead with the same `leadId`: `stage: "qualified"` (after the contact step) and `stage: "booking_update"` (booking status `booked` or `requested`).
-Contains: funnel (`B2C`/`B2B`), lead details, labelled answers, consent text and timestamp, attribution
-(`campaign`, `utm_*`, `referrer`, `landingPath`, `firstTouchAt`), booking status, `submittedAt`. B2B adds `institution`, `website`, `personalEmailDomain`.
+### Lead payload (`flintolabs.lead.v1`)
+Sent twice per lead with the same `leadId`: `stage: "qualified"` (after the contact step) and `stage: "booking_update"` (`booked` or `requested`; carries name + email for matching, not the answers).
+Fields: `funnel` (`B2C`/`B2B`), `offer` (`student-ai-residency` / `teacher-ai-workshops`), lead details, labelled answers, consent text + timestamp,
+attribution (`campaign`, `utm_*`, `gclid`, `fbclid`, `referrer`, `landingPath`, `firstTouchAt`), `submittedAt`. B2B adds `institution`, `website`, `personalEmailDomain`.
 
 ### Attribution
-First-touch, kept in `sessionStorage`. Pass the SSANZ campaign ID as `?cid=` (or `?campaign=`) plus standard `utm_*` params.
+Pass the SSANZ campaign id as `?cid=` (or `?campaign=`) plus standard `utm_*`. A landing URL with campaign params starts a new touch; otherwise the stored touch is reused for 30 days. The campaign and UTMs are also passed into the calendar embed so the booking record matches the lead.
 
 ### Analytics privacy
-Events: `funnel_visit`, `vsl_started`, `vsl_completed`, `application_started`, `qualification_step_completed`, `application_submitted`,
-`booking_initiated`, `booking_completed`. `lib/analytics.ts` only forwards an allowlist (funnel, step id/index/count, booking status, campaign, utm_*).
-Names, emails, phone numbers and free-text answers never reach analytics.
+Events: `funnel_visit`, `cta_click`, `vsl_started`, `vsl_progress`, `vsl_completed`, `application_started`, `qualification_step_completed` (once per step), `application_submitted`,
+`booking_initiated`, `booking_completed` (once). Only an allowlist of keys is forwarded; names, emails, phone numbers and free-text answers never reach analytics.
 
-## Known limits / decisions for Flintolabs
-- Rate limiting is in-memory per instance (`route.ts`); use a shared store if you run several instances.
-- The booking update is best-effort: if the webhook is down at that moment the visitor still reaches confirmation (the qualified lead is already captured).
-- Imagery: product stills are frames from the demo clips Flintolabs already publishes (`public/work`). Confirm you are authorised to reuse them, and replace the placeholders with VSL poster art, real student and mentor photography when available. The `hero.webp` on flintolabs.com looks AI-generated, so it is deliberately not used.
-- Quotes are verbatim excerpts of published Google reviews; the guarantee wording is the published pricing-page text. Re-confirm before launch.
-- B2B shows no pricing and makes no claims of existing school partnerships.
+## Needs Flintolabs approval before launch
+- **B2B copy** is drafted from the brief plus facts Flintolabs already publishes (founders' backgrounds). It states nothing about workshop length, format, price or outcomes; those are "shaped in conversation". Please approve the wording and the five-stage teacher framing in `src/config/b2b.ts`.
+- B2C quotes are verbatim excerpts of published Google reviews; the guarantee wording is the published pricing-page text. Product stills are frames from demo clips Flintolabs already publishes (`public/work`): confirm reuse rights.
 - Pages are `noindex` (outbound-campaign traffic only).
+
+## Security and limits
+- `/api/lead`: same-origin only (plus `LEAD_ALLOWED_ORIGINS`), 20 KB body cap, server-side validation of every answer against the config, honeypot, rate limit.
+- The rate limiter is in-memory per instance; use a shared store (Redis/Upstash) if you run several instances.
+- The booking update is retried 3× and never blocks the visitor; the qualified lead is already stored by then.

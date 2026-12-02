@@ -43,11 +43,11 @@ export function Confirmation({ id }: { id: FunnelId }) {
           <section className="mt-24" aria-labelledby="explore">
             <h2 id="explore" className="display text-[clamp(2rem,4.6vw,3.6rem)]">{c.explore.title}</h2>
             <p className="mt-3 max-w-xl text-ink-2">{c.explore.body}</p>
-            <ul className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {id === "b2c" && <ul className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {PRODUCTS.slice(0, 4).map((p) => (
                 <li key={p.name}><Image src={p.img} alt={p.name} width={480} height={300} className="aspect-[16/10] w-full rounded-[4px] object-cover ring-1 ring-ink/10" /><p className="mt-2 font-serif text-xl">{p.name}</p><p className="text-xs text-ink-3">{p.by}</p></li>
               ))}
-            </ul>
+            </ul>}
             <div className="mt-8 flex flex-wrap gap-x-8 gap-y-3">
               {c.explore.links.map((l) => (
                 <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-2 font-semibold underline-offset-4 hover:text-violet hover:underline">{l.label}<Arrow className="transition-transform group-hover:translate-x-1" /></a>

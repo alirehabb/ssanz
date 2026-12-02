@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Answers, FieldsQ, FunnelConfig, MultiQ, Question, SingleQ, TextQ } from "@/config/types";
 import { track } from "@/lib/analytics";
-import { captureAttribution, leadId } from "@/lib/attribution";
+import { captureAttribution, leadId, resetLead } from "@/lib/attribution";
 import { validateStep, visibleQuestions } from "@/lib/validate";
 import { Arrow, Button, EASE } from "../ui/primitives";
 import { useApply } from "./apply-context";
@@ -12,12 +12,29 @@ import { Booking, type BookingResult } from "./Booking";
 
 type StepId = "intro" | "booking" | (string & {});
 const LETTERS = "ABCDEFGHIJKLMNOP";
+const AUTO_ADVANCE_MS = 420;
 
 const variants = {
   in: (d: number) => ({ opacity: 0, y: d * 36 }),
   mid: { opacity: 1, y: 0 },
   out: (d: number) => ({ opacity: 0, y: d * -24 }),
 };
+
+/** POST to the lead API. Retries only network errors and 5xx/429 (booking updates retry; the qualified lead surfaces the error to the visitor). */
+async function post(body: object, tries = 1) {
+  let last: Error & { fields?: Record<string, unknown> } = new Error("Something went wrong. Please try again.");
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch("/api/lead", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (res.ok) return;
+      const j = await res.json().catch(() => ({}));
+      last = Object.assign(new Error(j.error ?? "Something went wrong. Please try again."), { fields: j.fields });
+      if (res.status < 500 && res.status !== 429) break;
+    } catch { last = new Error("We couldn’t reach the server. Check your connection and try again."); }
+    if (i < tries - 1) await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+  }
+  throw last;
+}
 
 export function Application({ cfg }: { cfg: FunnelConfig }) {
   const { open, closeApply } = useApply();
@@ -32,10 +49,15 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [hp, setHp] = useState("");
+  const busyRef = useRef(false);
+  const done = useRef(new Set<string>());        // steps the visitor has completed (drives the "Next" button on return)
+  const tracked = useRef(new Set<string>());     // analytics de-dupe: one event per step, even after going back
   const submittedKey = useRef<string | null>(null);
+  const bookingStarted = useRef(false);
   const started = useRef(false);
   const box = useRef<HTMLDivElement>(null);
-  const advanceTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const opener = useRef<HTMLElement | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const visible = useMemo(() => visibleQuestions(questions, answers), [questions, answers]);
   const order: StepId[] = useMemo(() => ["intro", ...visible.map((q) => q.id), "booking"], [visible]);
@@ -43,32 +65,33 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
   const q: Question | undefined = questions.find((x) => x.id === step);
   const contact = (answers.contact ?? {}) as Record<string, string>;
 
-  // Lifecycle: lock scroll, focus, analytics
+  const lock = (v: boolean) => { busyRef.current = v; setBusy(v); };
+  const focusStep = useCallback(() => requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true })), []);
+
+  // Opening: lock page scroll, make the page behind inert (focus trap), restore focus on close.
   useEffect(() => {
     if (!open) return;
+    opener.current = document.activeElement as HTMLElement | null;
     document.body.style.overflow = "hidden";
-    box.current?.focus();
+    const behind = Array.from(document.body.children).filter((el) => el.getAttribute("role") !== "dialog" && el.tagName !== "SCRIPT") as HTMLElement[];
+    behind.forEach((el) => el.setAttribute("inert", ""));
+    focusStep();
     if (!started.current) { started.current = true; track("application_started", cfg.id); }
-    return () => { document.body.style.overflow = ""; };
-  }, [open, cfg.id]);
-  useEffect(() => { box.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true }); }, [step, open]);
-  useEffect(() => () => clearTimeout(advanceTimer.current), []);
+    return () => {
+      document.body.style.overflow = "";
+      behind.forEach((el) => el.removeAttribute("inert"));
+      clearTimeout(timer.current);
+      opener.current?.focus?.({ preventScroll: true });
+    };
+  }, [open, cfg.id, focusStep]);
 
-  const go = useCallback((to: StepId, d: number) => { setDir(d); setError(null); setSubmitError(null); setStep(to); }, []);
-
-  const submitLead = useCallback(async (a: Answers, stage: "qualified" | "booking", bookingStatus: string) => {
-    const res = await fetch("/api/lead", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ funnel: cfg.id, leadId: leadId(cfg.id), stage, bookingStatus, answers: a, attribution: captureAttribution(), website_hp: hp }),
-    });
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(j.error ?? "Something went wrong."), { fields: j.fields });
-    }
-  }, [cfg.id, hp]);
+  const go = useCallback((to: StepId, d: number) => {
+    clearTimeout(timer.current); // a pending auto-advance must never fire after the visitor has moved
+    setDir(d); setError(null); setSubmitError(null); setStep(to);
+  }, []);
 
   const advance = useCallback(async (a: Answers = answers) => {
-    if (busy) return;
+    if (busyRef.current) return;
     if (step === "intro") { go(visibleQuestions(questions, a)[0].id, 1); return; }
     if (!q) return;
     const err = validateStep(q, a);
@@ -76,55 +99,75 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
     const vis = visibleQuestions(questions, a);
     const ord: StepId[] = ["intro", ...vis.map((x) => x.id), "booking"];
     if (q.kind === "fields" && q.submit) {
-      const key = JSON.stringify(a);
-      if (submittedKey.current !== key) {
-        setBusy(true); setSubmitError(null);
-        try { await submitLead(a, "qualified", "pending"); submittedKey.current = key; track("application_submitted", cfg.id); }
-        catch (e: any) {
-          setBusy(false);
-          if (e.fields?.contact && typeof e.fields.contact === "object") setError(e.fields.contact); else setSubmitError(e.message);
-          return;
+      const vkey = JSON.stringify(vis.map((x) => [x.id, a[x.id]]));
+      if (submittedKey.current !== vkey) {
+        lock(true); setSubmitError(null);
+        try {
+          await post({ funnel: cfg.id, leadId: leadId(cfg.id), stage: "qualified", answers: a, attribution: captureAttribution(), hp_field: hp });
+          submittedKey.current = vkey;
+          track("application_submitted", cfg.id);
+        } catch (e) {
+          const err2 = e as Error & { fields?: Record<string, unknown> };
+          if (err2.fields?.contact && typeof err2.fields.contact === "object") setError(err2.fields.contact as Record<string, string>); else setSubmitError(err2.message);
+          lock(false); return;
         }
-        setBusy(false);
+        lock(false);
       }
     }
-    track("qualification_step_completed", cfg.id, { step_id: q.id, step_index: ord.indexOf(q.id) , step_count: ord.length - 2 });
+    done.current.add(q.id);
+    if (!tracked.current.has(q.id)) { tracked.current.add(q.id); track("qualification_step_completed", cfg.id, { step_id: q.id, step_index: ord.indexOf(q.id), step_count: ord.length - 2 }); }
     go(ord[ord.indexOf(q.id) + 1], 1);
-  }, [answers, busy, step, q, questions, go, submitLead, cfg.id]);
+  }, [answers, step, q, questions, go, cfg.id, hp]);
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
 
-  const back = useCallback(() => { if (idx > 0) go(order[idx - 1], -1); }, [idx, order, go]);
+  const back = useCallback(() => { if (idx > 0 && !busyRef.current) go(order[idx - 1], -1); }, [idx, order, go]);
 
   const setValue = (id: string, v: Answers[string], auto = false) => {
     const next = { ...answers, [id]: v };
     setAnswers(next); setError(null);
-    if (auto) { clearTimeout(advanceTimer.current); advanceTimer.current = setTimeout(() => advance(next), reduce ? 0 : 420); }
+    clearTimeout(timer.current);
+    if (auto) timer.current = setTimeout(() => advanceRef.current(next), reduce ? 0 : AUTO_ADVANCE_MS);
+  };
+  const pick = (qq: SingleQ | MultiQ, value: string) => {
+    if (busyRef.current) return;
+    if (qq.kind === "single") return setValue(qq.id, value, qq.autoAdvance);
+    const cur = (answers[qq.id] as string[]) ?? [];
+    const on = cur.includes(value);
+    if (!on && qq.max && cur.length >= qq.max) { setError(`Choose up to ${qq.max}.`); return; }
+    setValue(qq.id, on ? cur.filter((x) => x !== value) : [...cur, value]);
   };
 
   const onBooked = useCallback(async (r: BookingResult) => {
-    if (busy) return;
-    setBusy(true);
-    try { await submitLead(answers, "booking", r); } catch { /* the lead was already captured; do not block the confirmation */ }
+    if (bookingStarted.current) return; // Calendly event and a manual click can both arrive
+    bookingStarted.current = true;
+    lock(true);
+    try { await post({ funnel: cfg.id, leadId: leadId(cfg.id), stage: "booking", bookingStatus: r, contact: { name: contact.name, email: contact.email }, attribution: captureAttribution() }, 3); }
+    catch { /* the qualified lead is already stored; never strand the visitor on the booking screen */ }
     if (r === "booked") track("booking_completed", cfg.id, { booking_status: "booked" });
     try { sessionStorage.setItem(`flinto.name.${cfg.id}`, (contact.name ?? "").split(" ")[0]); sessionStorage.setItem(`flinto.booking.${cfg.id}`, r); } catch {}
-    closeApply();
-    router.push(`${cfg.route}/confirmed`);
-  }, [busy, answers, submitLead, cfg, contact.name, closeApply, router]);
+    resetLead(cfg.id);
+    closeApply("silent");
+    router.replace(`${cfg.route}/confirmed`);
+  }, [cfg, contact.name, contact.email, closeApply, router]);
 
-  // Keyboard: Esc closes, ↑ back, Enter continues (outside inputs), letters pick options
+  // Keyboard: Esc closes, ↑ goes back, Enter continues (outside inputs), letters pick options.
+  // Document-level so shortcuts survive focus being lost while a step animates out.
   const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target as HTMLElement, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
     if (e.key === "Escape") { closeApply(); return; }
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "ArrowUp" && !typing) { e.preventDefault(); back(); return; }
     if (q?.kind === "text" && typing && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); advance(); return; }
     if (typing) return;
-    if (e.key === "Enter" && t.tagName !== "BUTTON" && step !== "booking") { e.preventDefault(); advance(); return; }
+    // Enter continues, even when an option button has focus from a mouse click (it must not re-toggle that option). Other buttons keep their native Enter.
+    const isOption = t.getAttribute("role") === "radio" || t.getAttribute("role") === "checkbox";
+    if (e.key === "Enter" && (t.tagName !== "BUTTON" || isOption) && step !== "booking") { e.preventDefault(); advance(); return; }
     if (q && (q.kind === "single" || q.kind === "multi")) {
       const i = LETTERS.indexOf(e.key.toUpperCase());
       if (e.key.length === 1 && i >= 0 && q.options[i]) { e.preventDefault(); pick(q, q.options[i].value); }
     }
   };
-  // Document-level so shortcuts survive focus being lost during step transitions.
   const keyRef = useRef(onKey);
   keyRef.current = onKey;
   useEffect(() => {
@@ -133,17 +176,10 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
     document.addEventListener("keydown", h);
     return () => document.removeEventListener("keydown", h);
   }, [open]);
-  const pick = (qq: SingleQ | MultiQ, value: string) => {
-    if (qq.kind === "single") return setValue(qq.id, value, qq.autoAdvance);
-    const cur = (answers[qq.id] as string[]) ?? [];
-    const on = cur.includes(value);
-    if (!on && qq.max && cur.length >= qq.max) { setError(`Choose up to ${qq.max}.`); return; }
-    setValue(qq.id, on ? cur.filter((x) => x !== value) : [...cur, value]);
-  };
 
   const total = order.length - 1;
-  const pct = idx / total;
   const errText = typeof error === "string" ? error : null;
+  const showButton = q ? q.kind !== "single" || !q.autoAdvance || done.current.has(q.id) : false;
 
   return (
     <AnimatePresence>
@@ -151,21 +187,20 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
         <motion.div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`${cfg.brandLabel} application`}
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-paper outline-none"
           initial={reduce ? { opacity: 0 } : { clipPath: "inset(100% 0 0 0)" }} animate={reduce ? { opacity: 1 } : { clipPath: "inset(0% 0 0 0)" }} exit={reduce ? { opacity: 0 } : { clipPath: "inset(100% 0 0 0)" }} transition={{ duration: 0.7, ease: EASE }}>
-          {/* progress */}
           <div className="absolute inset-x-0 top-0 h-[3px] bg-ink/10" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={idx} aria-label="Application progress">
-            <motion.div className="h-full origin-left bg-violet" animate={{ scaleX: pct }} transition={{ duration: 0.7, ease: EASE }} />
+            <motion.div className="h-full origin-left bg-violet" animate={{ scaleX: idx / total }} transition={{ duration: 0.7, ease: EASE }} />
           </div>
-          <div className="flex h-16 shrink-0 items-center justify-between px-5 sm:px-8">
-            <button onClick={back} disabled={idx === 0 || busy} className="group flex items-center gap-2 text-sm font-medium text-ink-2 transition-opacity hover:text-ink disabled:pointer-events-none disabled:opacity-0" aria-label="Back to previous question">
+          <div className="flex min-h-16 shrink-0 items-center justify-between pb-2 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] pt-[calc(env(safe-area-inset-top)+0.5rem)] sm:px-8">
+            <button onClick={back} disabled={idx === 0 || busy} className="group flex min-h-11 items-center gap-2 text-sm font-medium text-ink-2 transition-opacity hover:text-ink disabled:pointer-events-none disabled:opacity-0" aria-label="Back to previous question">
               <Arrow className="rotate-180 transition-transform group-hover:-translate-x-0.5" />Back
             </button>
             <span className="tnum text-xs uppercase tracking-[0.16em] text-ink-3" aria-live="polite">{step === "intro" ? "Application" : step === "booking" ? "Last step" : `${idx} of ${total - 1}`}</span>
-            <button onClick={closeApply} className="text-sm font-medium text-ink-2 hover:text-ink" aria-label="Close application">Close</button>
+            <button onClick={() => closeApply()} className="min-h-11 px-1 text-sm font-medium text-ink-2 hover:text-ink" aria-label="Close application">Close</button>
           </div>
 
           <div className="flex-1 overflow-y-auto overscroll-contain">
-            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 pb-24 pt-6 sm:px-8">
-              <AnimatePresence mode="wait" custom={dir} initial={false}>
+            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-6 sm:px-8">
+              <AnimatePresence mode="wait" custom={dir} initial={false} onExitComplete={focusStep}>
                 <motion.div key={step} custom={dir} variants={variants} initial="in" animate="mid" exit="out" transition={{ duration: reduce ? 0 : 0.42, ease: EASE }}>
                   {step === "intro" && (
                     <div>
@@ -186,9 +221,9 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
                         {q.kind === "fields" && <FieldsStep q={q} value={contact} errors={typeof error === "object" && error ? error : {}} onChange={(k, v) => setValue(q.id, { ...contact, [k]: v })} hp={hp} setHp={setHp} onEnter={() => advance()} />}
                       </div>
                       <div aria-live="assertive" className="min-h-6 pt-3 text-sm font-medium text-rust">{errText}{submitError}</div>
-                      {(q.kind !== "single" || !q.autoAdvance) && (
+                      {showButton && (
                         <div className="mt-3 flex items-center gap-5">
-                          <Button onClick={() => advance()} loading={busy}>{q.kind === "fields" && q.submit ? "Continue to scheduling" : q.kind === "text" && q.optional && !(answers[q.id] as string)?.trim() ? "Skip" : "OK"}</Button>
+                          <Button onClick={() => advance()} loading={busy}>{q.kind === "fields" && q.submit ? "Continue to scheduling" : q.kind === "text" && q.optional && !(answers[q.id] as string)?.trim() ? "Skip" : q.kind === "single" ? "Next" : "OK"}</Button>
                           <span className="hidden text-xs text-ink-3 sm:inline">press <kbd className="rounded border border-ink/20 px-1.5 py-0.5">Enter ↵</kbd></span>
                         </div>
                       )}
@@ -239,7 +274,7 @@ function Options({ q, value, onPick }: { q: SingleQ | MultiQ; value: Answers[str
 const inputCls = "w-full border-0 border-b-2 border-ink/20 bg-transparent py-3 text-[1.35rem] outline-none transition-colors placeholder:text-ink-3/60 focus:border-violet aria-[invalid=true]:border-rust";
 
 function TextStep({ q, value, onChange }: { q: TextQ; value: string; onChange: (v: string) => void }) {
-  return <input data-autofocus className={inputCls} value={value} maxLength={q.maxLength ?? 300} placeholder={q.placeholder ?? "Type your answer here…"} onChange={(e) => onChange(e.target.value)} aria-label={q.title} />;
+  return <input data-autofocus className={inputCls} value={value} maxLength={q.maxLength ?? 300} placeholder={q.placeholder ?? "Type your answer here…"} onChange={(e) => onChange(e.target.value)} aria-label={q.title} enterKeyHint="next" />;
 }
 
 function FieldsStep({ q, value, errors, onChange, hp, setHp, onEnter }: { q: FieldsQ; value: Record<string, string>; errors: Record<string, string>; onChange: (k: string, v: string) => void; hp: string; setHp: (v: string) => void; onEnter: () => void }) {
@@ -247,8 +282,9 @@ function FieldsStep({ q, value, errors, onChange, hp, setHp, onEnter }: { q: Fie
     <form className="grid gap-6" noValidate onSubmit={(e) => { e.preventDefault(); onEnter(); }}>
       {q.fields.map((f, i) => (
         <div key={f.name}>
-          <label htmlFor={`f-${f.name}`} className="eyebrow">{f.label}</label>
+          <label htmlFor={`f-${f.name}`} className="eyebrow !mb-0">{f.label}</label>
           <input id={`f-${f.name}`} data-autofocus={i === 0 ? "" : undefined} className={inputCls} type={f.type === "url" ? "text" : f.type} inputMode={f.type === "url" ? "url" : undefined} autoComplete={f.autoComplete} placeholder={f.placeholder}
+            autoCapitalize={f.type === "email" || f.type === "url" ? "none" : undefined} spellCheck={f.type === "text" ? undefined : false}
             value={value[f.name] ?? ""} onChange={(e) => onChange(f.name, e.target.value)} aria-invalid={!!errors[f.name]} aria-describedby={errors[f.name] ? `e-${f.name}` : undefined} />
           {errors[f.name] && <p id={`e-${f.name}`} className="mt-1.5 text-sm font-medium text-rust">{errors[f.name]}</p>}
         </div>
@@ -262,7 +298,8 @@ function FieldsStep({ q, value, errors, onChange, hp, setHp, onEnter }: { q: Fie
           {errors.consent && <p className="mt-1.5 text-sm font-medium text-rust">{errors.consent}</p>}
         </div>
       )}
-      <input type="text" tabIndex={-1} autoComplete="off" aria-hidden className="absolute -left-[9999px] h-0 w-0 opacity-0" name="website_hp" value={hp} onChange={(e) => setHp(e.target.value)} />
+      {/* Honeypot. Deliberately not named like any real field ("website", "url"…) so browser autofill never fills it for a real visitor. */}
+      <input type="text" tabIndex={-1} autoComplete="off" aria-hidden className="absolute -left-[9999px] h-0 w-0 opacity-0" name="hp_field" value={hp} onChange={(e) => setHp(e.target.value)} />
       <button type="submit" className="sr-only">Submit</button>
     </form>
   );

@@ -7,6 +7,7 @@ export const b2c: FunnelConfig = {
   id: "b2c",
   route: "/parents",
   audience: "parents",
+  offer: "student-ai-residency",
   brandLabel: "Flintolabs",
   hero: {
     eyebrow: "The pre-college AI residency",
@@ -15,9 +16,9 @@ export const b2c: FunnelConfig = {
     tail: "before graduating high school?",
     supporting: "A hands-on AI residency where students turn their ideas into real products, work alongside industry mentors, and develop the confidence to create their own future.",
     cta: "Explore the residency",
-    microcopy: "Eight short questions · about two minutes · then pick a time",
+    microcopy: "about two minutes · then pick a time",
   },
-  vsl: { src: undefined, captionsSrc: undefined, title: "Inside the residency", kicker: "A short introduction for parents", posterVariant: "warm" },
+  vsl: { title: "Inside the residency", kicker: "A short introduction for parents" },
   journey: {
     eyebrow: "How a semester moves",
     title: "From a blank page to a product with their name on it.",

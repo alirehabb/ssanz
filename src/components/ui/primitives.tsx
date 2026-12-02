@@ -23,15 +23,25 @@ export function Reveal({ children, delay = 0, y = 22, className, as = "div" }: {
   );
 }
 
-/** Typographic reveal: each line slides up from behind a mask, staggered. */
+/** Typographic reveal: each line slides up from behind a mask, staggered.
+ *  Above the fold (`inView` false) it is pure CSS, so it plays before hydration; below the fold it triggers on scroll. */
 export function MaskLines({ lines, className = "", delay = 0, stagger = 0.09, inView = false, as: Tag = "span" }: { lines: ReactNode[]; className?: string; delay?: number; stagger?: number; inView?: boolean; as?: "span" | "h1" | "h2" }) {
   const reduce = useReducedMotion();
   const M = motion[Tag] as typeof motion.span;
+  if (!inView) {
+    return (
+      <span className={`block ${className}`}>
+        {lines.map((l, i) => (
+          <span key={i} className="mask"><span className="mask-in" style={{ ["--i" as string]: i, ["--d" as string]: `${delay}s` }}>{l}</span></span>
+        ))}
+      </span>
+    );
+  }
   return (
-    <M className={`block ${className}`} initial="h" animate={inView ? undefined : "s"} whileInView={inView ? "s" : undefined} viewport={{ once: true, margin: "0px 0px -10% 0px" }}>
+    <M className={`block ${className}`} initial="h" whileInView="s" viewport={{ once: true, margin: "0px 0px -10% 0px" }}>
       {lines.map((l, i) => (
         <span key={i} className="mask">
-          <motion.span className="block will-change-transform" variants={{ h: { y: reduce ? 0 : "108%" }, s: { y: 0 } }} transition={{ duration: 1.05, ease: EASE, delay: delay + i * stagger }}>
+          <motion.span className="block" variants={{ h: { y: reduce ? 0 : "108%" }, s: { y: 0 } }} transition={{ duration: 1.05, ease: EASE, delay: delay + i * stagger }}>
             {l}
           </motion.span>
         </span>

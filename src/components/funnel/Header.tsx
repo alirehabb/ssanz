@@ -22,8 +22,8 @@ export function Header({ cfg }: { cfg: FunnelConfig }) {
         <AnimatePresence>
           {past && (
             <motion.button key="cta" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.4 }}
-              onClick={openApply} className="group inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-violet">
-              {cfg.id === "b2c" ? "Explore the residency" : "Explore a partnership"}<Arrow className="transition-transform group-hover:translate-x-0.5" />
+              onClick={() => openApply("header")} className="group inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-violet">
+              {cfg.hero.cta}<Arrow className="transition-transform group-hover:translate-x-0.5" />
             </motion.button>
           )}
         </AnimatePresence>
