@@ -70,5 +70,7 @@ test("calendar src: prefill, utm passthrough, Calendly embed params", () => {
   assert.equal(u.searchParams.get("embed_domain"), "funnels.example.com");
   const o = new URL(calendarSrc("https://cal.com/flinto/intro", { name: "", email: "" }, a, "h"));
   assert.equal(o.searchParams.get("embed_domain"), null);
+  assert.equal(new URL(calendarSrc("https://cal.com/x", { name: "", email: "" }, a, "h", "schools")).searchParams.get("utm_content"), "schools"); // shared calendar: funnel tag
+  assert.equal(new URL(calendarSrc("https://cal.com/x", { name: "", email: "" }, { ...a, utm_content: "v2" }, "h", "schools")).searchParams.get("utm_content"), "v2"); // never overrides a campaign utm_content
   assert.ok(isCalendly("https://calendly.com/x") && isCalendly("https://sub.calendly.com/x") && !isCalendly("https://evilcalendly.com/x"));
 });

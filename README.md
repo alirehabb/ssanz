@@ -47,7 +47,7 @@ Nothing below is invented. The funnels run without them (the application and boo
 |---|---|---|
 | **Lead storage** (at least one) | `LEAD_WEBHOOK_URL` (or `_B2C` / `_B2B`) and/or `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | Server-only. If neither is set, production **refuses** submissions (503) rather than silently dropping leads. With both set, a lead is stored if either accepts it. Run `supabase/funnel_leads.sql` for the Supabase table (RLS on, no public policies). |
 | Webhook signing | `LEAD_WEBHOOK_SECRET`, `LEAD_WEBHOOK_TOKEN` | Optional. HMAC-SHA256 in `x-flintolabs-signature: sha256=<hex>`; Bearer token. |
-| **Calendars** | `NEXT_PUBLIC_CALENDAR_URL_B2C` / `_B2B` | **Inlined at build time**; set before `npm run build`. Calendly: bookings auto-detected, visitor prefilled, campaign + UTM passed through. Other tools: embed works and the visitor confirms with "I've booked my time". Unset → "we'll email you", booking status `requested`. |
+| **Calendar** | `NEXT_PUBLIC_CALENDAR_URL` (one link for both funnels) or `NEXT_PUBLIC_CALENDAR_URL_B2C` / `_B2B` (these win) | **Inlined at build time**; set before `npm run build`. Calendly: bookings auto-detected, visitor prefilled, campaign + UTM passed through; on a shared link each booking also carries `utm_content=parents|schools`. Other tools: embed works and the visitor confirms with "I've booked my time". Unset → "we'll email you", booking status `requested`. |
 | Analytics | `NEXT_PUBLIC_GTM_ID` **or** `NEXT_PUBLIC_GA4_ID` | Pick one. Events are pushed to `dataLayer` as `flinto_*`; ad-platform conversions (Google Ads, Meta, LinkedIn) are mapped in GTM to `flinto_booking_completed`. |
 | VSLs | see above | Supplied separately. |
 

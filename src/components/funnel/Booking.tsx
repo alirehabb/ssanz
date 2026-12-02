@@ -14,7 +14,7 @@ export function Booking({ cfg, name, email, onDone }: { cfg: FunnelConfig; name:
   const [loaded, setLoaded] = useState(false);
   const [height, setHeight] = useState(700);
   const initiated = useRef(false);
-  const src = useMemo(() => (base ? calendarSrc(base, { name, email }, captureAttribution(), location.hostname) : null), [base, name, email]);
+  const src = useMemo(() => (base ? calendarSrc(base, { name, email }, captureAttribution(), location.hostname, cfg.audience) : null), [base, name, email]);
 
   useEffect(() => { if (!initiated.current) { initiated.current = true; track("booking_initiated", cfg.id, { booking_status: "initiated" }); } }, [cfg.id]);
   useEffect(() => {
