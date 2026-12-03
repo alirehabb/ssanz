@@ -28,5 +28,5 @@ export function ParentsVsl() {
       ))}
     </div>
   );
-  return <VslPlayer funnel="b2c" title={b2c.vsl.title} kicker={b2c.vsl.kicker} art={art} posterImage={a.poster} src={a.src} webm={a.webm} captionsSrc={a.captions} ctaLabel={b2c.hero.cta} onCta={() => openApply("vsl")} />;
+  return <VslPlayer funnel="b2c" title={b2c.vsl.title} kicker={b2c.vsl.kicker} art={art} posterImage={a.poster} youtube={a.youtube} src={a.src} webm={a.webm} captionsSrc={a.captions} ctaLabel={b2c.hero.cta} onCta={() => openApply("vsl")} />;
 }

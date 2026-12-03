@@ -20,7 +20,7 @@ export const b2b: FunnelConfig = {
     cta: "Book a workshop conversation",
     microcopy: "about two minutes · then choose a time",
   },
-  vsl: { title: "AI for your teachers, hands-on", kicker: "A short introduction for school leaders" },
+  vsl: { youtube: "SF2ItI9j8N0", title: "AI for your teachers, hands-on", kicker: "A short introduction for school leaders" },
   journey: {
     eyebrow: "How teachers learn",
     title: "Teachers learn AI by working with it.",

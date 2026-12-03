@@ -8,6 +8,21 @@ import { Arrow, EASE } from "../ui/primitives";
 const fmt = (s: number) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00");
 const MILESTONES = [25, 50, 75] as const;
 
+// Minimal typing for the parts of the YouTube IFrame API we use.
+interface YTPlayer { getCurrentTime(): number; getDuration(): number; seekTo(s: number, allowSeekAhead: boolean): void; playVideo(): void }
+interface YTApi { Player: new (el: HTMLIFrameElement, o: { events: { onStateChange: (e: { data: number }) => void; onError: () => void } }) => YTPlayer }
+declare global { interface Window { YT?: YTApi; onYouTubeIframeAPIReady?: () => void } }
+let ytApi: Promise<YTApi> | null = null;
+const loadYT = () => (ytApi ??= new Promise<YTApi>((resolve, reject) => {
+  if (window.YT?.Player) return resolve(window.YT);
+  const prev = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT!); };
+  const s = document.createElement("script");
+  s.src = "https://www.youtube.com/iframe_api";
+  s.onerror = () => { ytApi = null; reject(new Error("YouTube API blocked")); };
+  document.head.appendChild(s);
+}));
+
 export interface VslPlayerProps {
   funnel: FunnelId;
   title: string;
@@ -17,20 +32,51 @@ export interface VslPlayerProps {
   posterImage?: string;
   src?: string;
   webm?: string;
+  /** YouTube video id. Used only when no direct file is supplied; embeds youtube-nocookie.com after the visitor clicks Play. */
+  youtube?: string;
   captionsSrc?: string;
   ctaLabel: string;
   onCta: () => void;
 }
 
 /** Shared player for the two funnel VSLs. Plays a supplied file; with no file it shows a clearly labelled placeholder. */
-export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, captionsSrc, ctaLabel, onCta }: VslPlayerProps) {
+export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, youtube, captionsSrc, ctaLabel, onCta }: VslPlayerProps) {
   const vref = useRef<HTMLVideoElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const fired = useRef(new Set<number>());
   const [mode, setMode] = useState<"poster" | "placeholder" | "playing">("poster");
   const [playing, setPlaying] = useState(false), [buffering, setBuffering] = useState(false), [ended, setEnded] = useState(false), [failed, setFailed] = useState(false);
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [muted, setMuted] = useState(false), [cc, setCc] = useState(false);
-  const hasVideo = Boolean(src || webm);
+  const usesYoutube = Boolean(youtube) && !src && !webm;
+  const hasVideo = Boolean(src || webm || youtube);
+  const ytFrame = useRef<HTMLIFrameElement>(null);
+  const ytPlayer = useRef<YTPlayer | null>(null);
+  const [ytError, setYtError] = useState(false);
+
+  // YouTube: attach the IFrame API to the embed so the same analytics events fire as for a file. If the API is blocked the embed still plays.
+  useEffect(() => {
+    if (!usesYoutube || mode !== "playing") return;
+    let poll: ReturnType<typeof setInterval> | undefined, dead = false;
+    const milestones = () => {
+      const p = ytPlayer.current, d = p?.getDuration();
+      if (!p || !d) return;
+      const pct = (p.getCurrentTime() / d) * 100;
+      for (const m of MILESTONES) if (pct >= m && !fired.current.has(m)) { fired.current.add(m); track("vsl_progress", funnel, { vsl_percent: m }); }
+      if (pct >= 95 && !fired.current.has(95)) { fired.current.add(95); track("vsl_completed", funnel, { vsl_percent: 95 }); }
+    };
+    loadYT().then((YT) => {
+      if (dead || !ytFrame.current) return;
+      ytPlayer.current = new YT.Player(ytFrame.current, { events: {
+        onStateChange: (e) => {
+          clearInterval(poll);
+          if (e.data === 1) { setEnded(false); if (!fired.current.has(0)) { fired.current.add(0); track("vsl_started", funnel); } poll = setInterval(milestones, 500); }
+          else if (e.data === 0) { setEnded(true); if (!fired.current.has(95)) { fired.current.add(95); track("vsl_completed", funnel, { vsl_percent: 100 }); } }
+        },
+        onError: () => setYtError(true),
+      } });
+    }).catch(() => {});
+    return () => { dead = true; clearInterval(poll); ytPlayer.current = null; };
+  }, [usesYoutube, mode, funnel]);
 
   const start = () => { if (!hasVideo) { setMode("placeholder"); return; } setFailed(false); setEnded(false); setMode("playing"); };
   useEffect(() => { if (mode === "playing") vref.current?.play().catch(() => setPlaying(false)); }, [mode]);
@@ -55,7 +101,7 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
   useEffect(() => { const tr = vref.current?.textTracks[0]; if (tr) tr.mode = cc ? "showing" : "hidden"; }, [cc, mode]);
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (mode !== "playing" || (e.target as HTMLElement).tagName === "INPUT") return;
+    if (mode !== "playing" || usesYoutube || (e.target as HTMLElement).tagName === "INPUT") return;
     const k = e.key.toLowerCase();
     if (k === " " || k === "k") { e.preventDefault(); toggle(); }
     else if (k === "m") mute();
@@ -101,7 +147,7 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
           </motion.div>
         )}
 
-        {mode === "playing" && hasVideo && (
+        {mode === "playing" && hasVideo && !usesYoutube && (
           <motion.div key="vid" className="absolute inset-0 bg-black" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.45 }}>
             <video ref={vref} playsInline preload="metadata" poster={posterImage} className="h-full w-full object-contain" onClick={toggle}
               onPlay={() => { setPlaying(true); setEnded(false); if (!fired.current.has(0)) { fired.current.add(0); track("vsl_started", funnel); } }}
@@ -139,6 +185,27 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
               <button onClick={mute} aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} className="h-11 shrink-0 rounded px-2.5 text-xs font-semibold hover:bg-white/15">{muted ? "Unmute" : "Mute"}</button>
               <button onClick={fullscreen} aria-label="Toggle fullscreen" className="h-11 shrink-0 rounded px-2.5 text-xs font-semibold hover:bg-white/15">Full</button>
             </div>
+          </motion.div>
+        )}
+
+        {mode === "playing" && usesYoutube && (
+          <motion.div key="yt" className="absolute inset-0 bg-black" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.45 }}>
+            <iframe ref={ytFrame} title={title} className="absolute inset-0 h-full w-full" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              src={`https://www.youtube-nocookie.com/embed/${youtube}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} />
+            {(ytError || ended) && (
+              <div className="absolute inset-0 grid place-items-center bg-night/90 p-6 text-center text-white">
+                <div className="max-w-md">
+                  <p className="display text-3xl sm:text-4xl">{ytError ? "The video couldn’t load." : "Ready to take the next step?"}</p>
+                  <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                    <button onClick={onCta} className="group inline-flex min-h-12 items-center gap-2.5 rounded-full bg-white px-6 py-3 text-[0.95rem] font-semibold text-ink hover:bg-wash">{ctaLabel}<Arrow className="transition-transform group-hover:translate-x-1" /></button>
+                    {ytError
+                      ? <a href={`https://youtu.be/${youtube}`} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/30 px-5 py-3 text-sm font-semibold hover:border-white">Watch on YouTube</a>
+                      : <button onClick={() => { setEnded(false); ytPlayer.current?.seekTo(0, true); ytPlayer.current?.playVideo(); }} className="rounded-full border border-white/30 px-5 py-3 text-sm font-semibold hover:border-white">Watch again</button>}
+                  </div>
+                </div>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

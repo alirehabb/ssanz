@@ -47,7 +47,7 @@ export interface FunnelConfig {
   /** Marketing offer this funnel sells. Sent with every lead so the CRM can route it. */
   offer: string;
   /** VSL defaults. NEXT_PUBLIC_VSL_URL_* / _POSTER_* / _CAPTIONS_* env vars override these without a code change. */
-  vsl: { src?: string; webm?: string; poster?: string; captionsSrc?: string; title: string; kicker: string };
+  vsl: { youtube?: string; src?: string; webm?: string; poster?: string; captionsSrc?: string; title: string; kicker: string };
   journey: { eyebrow: string; title: string; stages: Stage[] };
   application: { intro: { title: string; body: string; cta: string }; questions: Question[]; booking: { title: string; body: string }; calendarUrlEnv: "B2C" | "B2B" };
   confirmation: { eyebrow: string; title: (name: string) => string; steps: { title: string; body: string }[]; agenda: { title: string; items: string[] }; prepare: { title: string; items: string[] }; explore?: { title: string; body: string; links: { label: string; href: string }[] } };

@@ -24,5 +24,5 @@ export function SchoolsVsl() {
       </div>
     </div>
   );
-  return <VslPlayer funnel="b2b" title={b2b.vsl.title} kicker={b2b.vsl.kicker} art={art} posterImage={a.poster} src={a.src} webm={a.webm} captionsSrc={a.captions} ctaLabel={b2b.hero.cta} onCta={() => openApply("vsl")} />;
+  return <VslPlayer funnel="b2b" title={b2b.vsl.title} kicker={b2b.vsl.kicker} art={art} posterImage={a.poster} youtube={a.youtube} src={a.src} webm={a.webm} captionsSrc={a.captions} ctaLabel={b2b.hero.cta} onCta={() => openApply("vsl")} />;
 }

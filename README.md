@@ -36,6 +36,8 @@ Each funnel has its own component (`ParentsVsl`, `SchoolsVsl`). Set these (publi
 | Poster frame, 1920×1080 (optional) | `NEXT_PUBLIC_VSL_POSTER_B2C` | `NEXT_PUBLIC_VSL_POSTER_B2B` |
 | Captions `.vtt` (optional) | `NEXT_PUBLIC_VSL_CAPTIONS_B2C` | `NEXT_PUBLIC_VSL_CAPTIONS_B2B` |
 
+**YouTube instead of a file:** set `NEXT_PUBLIC_VSL_YOUTUBE_B2C` / `_B2B` (a link or the 11-character id) or `vsl.youtube` in the funnel config. It embeds `youtube-nocookie.com` only after the visitor clicks Play, fires the same analytics events through the IFrame API, shows the end-card CTA, and falls back to a "Watch on YouTube" link if embedding fails. A direct MP4 always wins over YouTube. The schools funnel currently uses `SF2ItI9j8N0` ("FlintoLabs - Teacher AI Workshops").
+
 Files can live in `public/vsl/` (then use `/vsl/parents.mp4`) or on a CDN. The player provides play/pause, scrub, mute, captions, fullscreen (incl. iOS),
 keyboard (Space/K, M, F, ←/→), buffering and load-failure states, and an end-card that opens the application. Until a file is set, Play shows a labelled **VSL placeholder**; nothing is faked.
 Analytics: `vsl_started`, `vsl_progress` (25/50/75), `vsl_completed` (95%).

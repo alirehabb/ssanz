@@ -18,6 +18,9 @@ const DEV = {
 const CALENDLY_STUB = `<body style="font:16px sans-serif"><h2>Stub Calendly</h2><button id="confirm" style="min-height:48px;padding:0 24px">Confirm booking</button>
 <script>parent.postMessage({event:"calendly.page_height",payload:{height:"900px"}},"*");document.getElementById("confirm").onclick=()=>parent.postMessage({event:"calendly.event_scheduled",payload:{}},"*")</script></body>`;
 
+// Stand-in for the YouTube IFrame API: lets the test drive player state and time so the real player code runs offline.
+const YT_STUB = `window.YT={Player:class{constructor(el,o){window.__yt={o,t:0,d:100}}getCurrentTime(){return window.__yt.t}getDuration(){return window.__yt.d}seekTo(s){window.__yt.t=s}playVideo(){}}};window.onYouTubeIframeAPIReady&&window.onYouTubeIframeAPIReady();`;
+
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`  ${ok ? "✓" : "✗"} ${name}${ok ? "" : "  → " + detail}`); return ok; };
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -58,6 +61,8 @@ async function scrollThrough(p) {
 async function newPage(browser, dev, f) {
   const ctx = await browser.newContext({ ...DEV[dev], baseURL: BASE });
   await ctx.route("https://calendly.com/**", (r) => r.fulfill({ contentType: "text/html", body: CALENDLY_STUB }));
+  await ctx.route("https://www.youtube.com/iframe_api", (r) => r.fulfill({ contentType: "application/javascript", body: YT_STUB }));
+  await ctx.route("https://www.youtube-nocookie.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<body style='background:#000;color:#fff'>stub player</body>" }));
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
@@ -79,10 +84,12 @@ async function landing(page, f, dev, tag) {
   await shot(page, `${tag}-landing-top`.replace("/", "_"));
   const heroCta = page.locator("main button", { hasText: f === "b2c" ? "Explore the residency" : "Book a workshop conversation" }).first();
   check(`${tag} hero CTA visible in first viewport`, await heroCta.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
-  // VSL placeholder + poster
-  await press(page.locator('button[aria-label^="Play video"]'), dev);
-  check(`${tag} VSL placeholder shown when no video is supplied`, await page.getByText("VSL placeholder").waitFor({ timeout: 4000 }).then(() => true, () => false));
-  await press(page.getByRole("button", { name: "Back to poster" }), dev);
+  // VSL: B2C has no film yet (labelled placeholder); B2B plays its YouTube video (covered by ytVsl)
+  if (f === "b2c") {
+    await press(page.locator('button[aria-label^="Play video"]'), dev);
+    check(`${tag} VSL placeholder shown when no video is supplied`, await page.getByText("VSL placeholder").waitFor({ timeout: 4000 }).then(() => true, () => false));
+    await press(page.getByRole("button", { name: "Back to poster" }), dev);
+  }
   await page.locator('button[aria-label^="Play video"]').waitFor();
   await scrollThrough(page);
   const text = await page.locator("main").innerText();
@@ -171,6 +178,32 @@ async function perf(page, tag) {
   console.log(`    perf ${tag}: CLS ${m.cls.toFixed(3)} · long-task blocking ${Math.round(m.tbt)}ms`);
   check(`${tag} perf: CLS < 0.1`, m.cls < 0.1, m.cls.toFixed(3));
   check(`${tag} perf: blocking time < 1200ms`, m.tbt < 1200, Math.round(m.tbt) + "ms");
+}
+
+// ───────── schools VSL (YouTube) ─────────
+async function ytVsl(page, dev, tag) {
+  await press(page.locator('button[aria-label^="Play video"]'), dev);
+  const frame = page.locator('iframe[src*="youtube-nocookie.com/embed/SF2ItI9j8N0"]');
+  const up = await frame.waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check(`${tag} VSL: YouTube embed (privacy domain) loads only after Play`, up);
+  const src = up ? await frame.getAttribute("src") : "";
+  check(`${tag} VSL: embed params (autoplay, jsapi, no related videos, origin)`, /autoplay=1/.test(src) && /enablejsapi=1/.test(src) && /rel=0/.test(src) && /origin=/.test(src), src);
+  await page.waitForFunction(() => !!window.__yt, null, { timeout: 5000 });
+  const emit = (d) => page.evaluate((v) => window.__yt.o.events.onStateChange({ data: v }), d);
+  const at = (t) => page.evaluate((v) => { window.__yt.t = v; }, t);
+  await emit(1);
+  for (const t of [30, 55, 80, 96]) { await at(t); await sleep(1100); }
+  await emit(0);
+  const ev = (await page.evaluate(() => window.__ev)).filter((e) => /vsl/.test(e.event));
+  const pr = ev.filter((e) => e.event === "vsl_progress").map((e) => e.vsl_percent);
+  check(`${tag} VSL analytics: started once, progress 25/50/75, completed once`, ev.filter((e) => e.event === "vsl_started").length === 1 && [25, 50, 75].every((m) => pr.includes(m)) && ev.filter((e) => e.event === "vsl_completed").length === 1, JSON.stringify(ev));
+  check(`${tag} VSL: end-card CTA appears when the video ends`, await page.getByText("Ready to take the next step?").isVisible());
+  await page.evaluate(() => window.__yt.o.events.onError());
+  check(`${tag} VSL: embed failure offers a Watch-on-YouTube link`, (await page.getByRole("link", { name: "Watch on YouTube" }).getAttribute("href")) === "https://youtu.be/SF2ItI9j8N0" && (await page.getByText("The video couldn’t load.").isVisible()));
+  await press(page.locator('[role=region][aria-label^="Video"] button', { hasText: "Book a workshop conversation" }), dev);
+  await dlg(page).waitFor();
+  check(`${tag} VSL: end-card CTA opens the application`, (await page.evaluate(() => location.hash)) === "#apply");
+  await closeApp(page, dev);
 }
 
 // ───────── B2C journey ─────────
@@ -262,6 +295,7 @@ async function b2b(browser, dev) {
   await reset();
   const { ctx, page, errors } = await newPage(browser, dev, "b2b");
   await landing(page, "b2b", dev, tag);
+  await ytVsl(page, dev, tag);
   await openApp(page, dev, "b2b");
   await at(page, /Tell us about your school/); await next(page, dev, /^Begin/);
   await at(page, /What type of school/);
