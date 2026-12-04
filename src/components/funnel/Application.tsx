@@ -121,7 +121,11 @@ export function Application({ cfg }: { cfg: FunnelConfig }) {
   const advanceRef = useRef(advance);
   advanceRef.current = advance;
 
-  const back = useCallback(() => { if (idx > 0 && !busyRef.current) go(order[idx - 1], -1); }, [idx, order, go]);
+  const back = useCallback(() => {
+    if (idx === 0 || busyRef.current) return;
+    if (q && answers[q.id] !== undefined) done.current.add(q.id); // an answered step shows "Next" when revisited, even if auto-advance was interrupted
+    go(order[idx - 1], -1);
+  }, [idx, order, go, q, answers]);
 
   const setValue = (id: string, v: Answers[string], auto = false) => {
     const next = { ...answers, [id]: v };
