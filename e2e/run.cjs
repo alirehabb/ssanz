@@ -269,7 +269,7 @@ async function b2c(browser, dev) {
   await at(page, /Where should we send/);
   await contactStep(page, dev, "b2c", { fields: { name: "Sam Parent" }, email: "sam.parent@example.com", phone: "" }, tag);
   const lead = await verifyStored("b2c", "sam.parent@example.com", tag, { offer: "student-ai-residency", campaign: `e2e-b2c-${dev}` });
-  const iframeSrc = await page.locator("iframe").getAttribute("src");
+  const iframeSrc = await dlg(page).locator("iframe").getAttribute("src");
   const u = new URL(iframeSrc);
   check(`${tag} calendar: embedded with prefill + campaign/UTM passthrough`, u.searchParams.get("name") === "Sam Parent" && u.searchParams.get("email") === "sam.parent@example.com" && u.searchParams.get("utm_campaign") === "nov" && u.searchParams.get("utm_source") === "ssanz", iframeSrc);
   check(`${tag} calendar: iframe requested from the calendar host`, (await state()).calendarHits.length >= 1);
@@ -326,12 +326,12 @@ async function b2b(browser, dev) {
   const lead = await verifyStored("b2b", "pat.lee@gmail.com", tag, { offer: "teacher-ai-workshops", campaign: `e2e-b2b-${dev}` });
   check(`${tag} webhook: school fields + personal-email flag`, lead.lead.institution === "Oak Hall School" && lead.lead.website === "https://oakhall.edu" && lead.lead.personalEmailDomain === true, JSON.stringify(lead.lead));
   check(`${tag} webhook: answers carry the new workshop questions`, ["type", "role", "roleOther", "teachers", "experience", "goals", "timeframe"].every((k) => k in lead.answers) && !("campuses" in lead.answers), Object.keys(lead.answers).join(","));
-  const src = new URL(await page.locator("iframe").getAttribute("src"));
+  const src = new URL(await dlg(page).locator("iframe").getAttribute("src"));
   check(`${tag} calendar: Calendly embed params + UTM passthrough`, src.hostname === "calendly.com" && src.searchParams.get("embed_domain") === "localhost" && src.searchParams.get("embed_type") === "Inline" && src.searchParams.get("utm_campaign") === "nov" && src.searchParams.get("name") === "Pat Lee", src.toString());
   check(`${tag} calendar: no manual "I booked" shortcut for Calendly (auto-detected)`, (await page.getByText("I’ve booked my time").count()) === 0 && (await page.getByText("Email me times instead").count()) === 1);
   if (dev === "mobile") check(`${tag} mobile: booking step fits`, await dialogFits(page));
   await shot(page, `${tag}-booking`.replace("/", "_"));
-  await press(page.frameLocator("iframe").locator("#confirm"), dev);   // stub posts calendly.event_scheduled from the calendly.com origin
+  await press(dlg(page).frameLocator("iframe").locator("#confirm"), dev);   // stub posts calendly.event_scheduled from the calendly.com origin
   await page.waitForURL("**/schools/confirmed");
   await page.waitForFunction(() => /Thank you, Pat/.test(document.querySelector("h1")?.textContent ?? ""));
   const ct = await page.locator("main").innerText();
