@@ -377,6 +377,12 @@ async function api() {
   // one sink down is tolerated: the lead is still stored
   const s2 = { ...good, leadId: "api-2" };
   check("api: valid lead accepted again after recovery", (await post(s2)).status === 200);
+  // default configuration (no FUNNELS_LIVE): only the schools funnel is public
+  const get = (path) => fetch(`http://localhost:${NOSINK}${path}`, { redirect: "manual" });
+  const root = await get("/");
+  check("live default: / redirects to /schools", root.status >= 300 && root.status < 400 && /\/schools$/.test(root.headers.get("location") ?? ""), `${root.status} ${root.headers.get("location")}`);
+  check("live default: /schools is public (200)", (await get("/schools")).status === 200 && (await get("/schools/confirmed")).status === 200);
+  check("live default: /parents and /parents/confirmed return 404", (await get("/parents")).status === 404 && (await get("/parents/confirmed")).status === 404);
   check("api: production with no sink configured refuses (503), never silently drops", (await post(good, {}, NOSINK)).status === 503);
 }
 
@@ -387,7 +393,7 @@ function serve(port, env) {
   p.stop = () => { try { process.kill(-p.pid); } catch {} };
   return p;
 }
-async function waitUp(port) { for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://localhost:${port}/parents`)).ok) return; } catch {} await sleep(500); } throw new Error("server did not start on " + port); }
+async function waitUp(port) { for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://localhost:${port}/schools`)).ok) return; } catch {} await sleep(500); } throw new Error("server did not start on " + port); }
 
 (async () => {
   if (!process.env.SKIP_BUILD) {
@@ -395,7 +401,7 @@ async function waitUp(port) { for (let i = 0; i < 60; i++) { try { if ((await fe
     execSync("npx next build", { cwd: ROOT, stdio: "inherit", env: { ...process.env, NEXT_PUBLIC_CALENDAR_URL_B2C: `http://localhost:${MOCK}/cal`, NEXT_PUBLIC_CALENDAR_URL_B2B: "https://calendly.com/e2e-test/intro" } });
   }
   const mockServer = await mock.start(MOCK);
-  const app = serve(APP, { LEAD_WEBHOOK_URL: `http://localhost:${MOCK}/lead`, LEAD_WEBHOOK_SECRET: mock.SECRET, SUPABASE_URL: `http://localhost:${MOCK}`, SUPABASE_SERVICE_ROLE_KEY: mock.SB_KEY });
+  const app = serve(APP, { FUNNELS_LIVE: "b2c,b2b", LEAD_WEBHOOK_URL: `http://localhost:${MOCK}/lead`, LEAD_WEBHOOK_SECRET: mock.SECRET, SUPABASE_URL: `http://localhost:${MOCK}`, SUPABASE_SERVICE_ROLE_KEY: mock.SB_KEY });
   const bare = serve(NOSINK, { LEAD_WEBHOOK_URL: "", SUPABASE_URL: "", SUPABASE_SERVICE_ROLE_KEY: "" });
   let browser;
   try {
