@@ -86,17 +86,21 @@ export async function POST(req: Request) {
     const status = b.bookingStatus;
     const email = str(b.contact?.email), name = str(b.contact?.name);
     if (status !== "booked" && status !== "requested") return fail("Invalid booking status.", 422);
-    if (!name || validateField({ name: "email", label: "", type: "email", required: true }, email)) return fail("Invalid contact.", 422);
-    payload = { ...common, stage: "booking_update", lead: { name, email: email!.toLowerCase() }, booking: { status } };
+    // Name/email are optional now: the calendar collects them, so a booking update may carry only the lead id + status.
+    if (email && validateField({ name: "email", label: "", type: "email" }, email)) return fail("Invalid contact.", 422);
+    payload = { ...common, stage: "booking_update", lead: { name: name ?? null, email: email?.toLowerCase() ?? null }, booking: { status } };
     row = { lead_id: leadId, funnel: common.funnel, offer: cfg.offer, stage: "booking_update", booking_status: status, updated_at: now };
   } else {
     const v = validateAll(cfg, (b.answers ?? {}) as Answers);
     if (!v.ok) return fail("Please check your answers.", 422, { fields: v.errors });
-    const contact = v.clean.contact as Record<string, string>;
+    const c = v.clean.contact as Record<string, string>;
+    const t = (k: string) => c[k]?.trim() || undefined;
     const consentText = cfg.application.questions.flatMap((q) => (q.kind === "fields" && q.consent ? [q.consent.text] : []))[0] ?? null;
+    // Whatever the funnel's contact step collects: always the phone for schools; name/email/school are optional and may come from the calendar instead.
     const lead = {
-      name: contact.name.trim(), email: contact.email.trim().toLowerCase(), phone: contact.phone?.trim() || null,
-      ...(cfg.id === "b2b" ? { institution: contact.institution.trim(), website: normalizeUrl(contact.website), personalEmailDomain: isFreeMail(contact.email) } : {}),
+      name: t("name") ?? null, email: t("email")?.toLowerCase() ?? null, phone: t("phone") ?? null,
+      ...(t("institution") ? { institution: t("institution") } : {}), ...(t("website") ? { website: normalizeUrl(t("website")!) } : {}),
+      ...(t("email") ? { personalEmailDomain: isFreeMail(t("email")!) } : {}),
     };
     // Labelled answers (question title + chosen option labels), ready for a CRM note.
     const answers = Object.fromEntries(cfg.application.questions.filter((q) => q.id !== "contact" && v.clean[q.id] !== undefined).map((q) => {

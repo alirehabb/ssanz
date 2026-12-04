@@ -8,7 +8,7 @@ Two focused booking-funnel landing pages on one shared engine (Next.js 15, TypeS
 | B2B, schools | Hands-on AI professional-development workshops for teachers at private, independent and boarding schools | `/schools` | `/schools/confirmed` |
 
 Each is a short landing page (opening statement, VSL, journey strip, proof, CTA) that opens a full-screen, one-question-at-a-time
-application, then booking, then a personalised confirmation. The school funnel contains no student products and no pricing. `/` redirects to `/parents`.
+application, then booking, then a confirmation. The schools application is three taps plus a phone number; the calendar collects name and email. The school funnel contains no student products and no pricing. `/` redirects to `/parents`.
 
 ```bash
 npm i
@@ -64,6 +64,28 @@ Pass the SSANZ campaign id as `?cid=` (or `?campaign=`) plus standard `utm_*`. A
 ### Analytics privacy
 Events: `funnel_visit`, `cta_click`, `vsl_started`, `vsl_progress`, `vsl_completed`, `application_started`, `qualification_step_completed` (once per step), `application_submitted`,
 `booking_initiated`, `booking_completed` (once). Only an allowlist of keys is forwarded; names, emails, phone numbers and free-text answers never reach analytics.
+
+## Intake data and connecting SSANZ OS
+
+**What the schools intake collects (our form):** school type, number of teachers, timeframe (three taps) and a **phone number** with consent. Nothing is typed except the phone.
+**What the calendar collects (Google's booking form):** name, email, and anything extra you add there (see below). The two halves meet in SSANZ OS.
+
+| Where | What | How it reaches SSANZ OS |
+|---|---|---|
+| This site → `LEAD_WEBHOOK_URL` | Intake lead: phone, three answers, consent, campaign/UTMs, `leadId`, funnel/offer. Sent when the phone step is submitted. | Point `LEAD_WEBHOOK_URL` at an inbound endpoint in SSANZ OS (or at Zapier/Make, which forwards to it). |
+| This site → same webhook | Booking update: `leadId` + `booked`/`requested`. | Same endpoint; match on `leadId`. |
+| Google Calendar | The booking itself: name, email, time, your custom answers. Lands as an event on the schedule owner's calendar. | SSANZ OS reads the calendar (Google Calendar API `events.list` / push notifications), or Zapier/Make "New Event in Google Calendar" → SSANZ OS. |
+
+**Joining the intake to the booking.** Google's booking form cannot be prefilled and cannot carry our `leadId`, so use the **phone number** as the join key: in Google Calendar → your appointment schedule → **Booking form**, add questions **Mobile number** (required) and **School name**. SSANZ OS then merges the intake (phone, answers, campaign) with the calendar booking (name, email, school) on the normalised phone number.
+
+**Verifying requests in SSANZ OS.** Every webhook body is signed when `LEAD_WEBHOOK_SECRET` is set:
+```js
+const sig = "sha256=" + crypto.createHmac("sha256", SECRET).update(rawBody).digest("hex");
+if (sig !== req.headers["x-flintolabs-signature"]) return res.status(401).end();
+```
+Payload fields: `leadId`, `stage` (`qualified` | `booking_update`), `funnel` (`B2B`), `offer` (`teacher-ai-workshops`), `lead.phone`, `answers.{type,teachers,timeframe}.{question,value,label}`, `consent.{given,text,at}`, `attribution.{campaign,utm_*,referrer,landingPath,firstTouchAt}`, `booking.status`, `submittedAt`.
+
+**Not built (needs SSANZ OS details):** an adapter in SSANZ OS's own format. Provide its ingestion endpoint, auth scheme and field names and it is a small change in `src/app/api/lead/route.ts`.
 
 ## Needs Flintolabs approval before launch
 - **B2B copy** is drafted from the brief plus facts Flintolabs already publishes (founders' backgrounds). It states nothing about workshop length, format, price or outcomes; those are "shaped in conversation". Please approve the wording and the five-stage teacher framing in `src/config/b2b.ts`.

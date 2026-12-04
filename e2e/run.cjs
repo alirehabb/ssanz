@@ -120,13 +120,15 @@ async function contactStep(page, dev, f, c, tag) {
   const label = /Continue to scheduling/;
   await press(dlg(page).getByRole("button", { name: label }), dev); await sleep(400);
   const empty = await dlg(page).locator("p.text-rust").allTextContents();
-  check(`${tag} contact: empty submit shows required errors + consent`, empty.length >= (f === "b2c" ? 3 : 5) && empty.some((e) => /confirm/i.test(e)), JSON.stringify(empty));
+  check(`${tag} contact: empty submit shows required errors + consent`, empty.length >= Object.keys(c.fields).length + 1 && empty.some((e) => /confirm/i.test(e)), JSON.stringify(empty));
   for (const [k, v] of Object.entries(c.fields)) await page.fill(`#f-${k}`, v);
-  await page.fill("#f-email", "nope"); if (c.fields.phone === undefined) await page.fill("#f-phone", "abc");
+  if (c.badEmail) await page.fill("#f-email", c.badEmail);
+  await page.fill("#f-phone", "abc");
   await press(dlg(page).getByRole("button", { name: label }), dev); await sleep(400);
   const bad = (await dlg(page).locator("p.text-rust").allTextContents()).join("|");
-  check(`${tag} contact: invalid email and phone rejected`, /valid email/i.test(bad) && /valid phone/i.test(bad), bad);
-  await page.fill("#f-email", c.email); await page.fill("#f-phone", ""); await page.fill("#f-phone", c.phone ?? "");
+  check(`${tag} contact: invalid ${c.badEmail ? "email and " : ""}phone rejected`, /valid phone/i.test(bad) && (!c.badEmail || /valid email/i.test(bad)), bad);
+  if (c.email) await page.fill("#f-email", c.email);
+  await page.fill("#f-phone", c.phone);
   await dlg(page).locator("input[type=checkbox]").check();
   if (dev === "mobile") check(`${tag} contact: fits mobile viewport`, await dialogFits(page));
   await shot(page, `${tag}-contact`.replace("/", "_"));
@@ -134,22 +136,22 @@ async function contactStep(page, dev, f, c, tag) {
   await failMode(true);
   await press(dlg(page).getByRole("button", { name: label }), dev);
   await page.waitForFunction(() => /couldn’t save|couldn't save/i.test(document.querySelector("[aria-live=assertive]")?.textContent ?? ""), null, { timeout: 15000 }).then(() => check(`${tag} contact: storage outage shows a retryable error`, true)).catch(() => check(`${tag} contact: storage outage shows a retryable error`, false, "no error shown"));
-  check(`${tag} contact: stays on the form after failure`, /Where should we send/.test(await dlg(page).locator("h2").first().textContent()));
+  check(`${tag} contact: stays on the form after failure`, /Where should we send|best number/.test(await dlg(page).locator("h2").first().textContent()));
   await failMode(false);
   await press(dlg(page).getByRole("button", { name: label }), dev);
   await at(page, /time|talk/i);
 }
 
-async function verifyStored(f, leadEmail, tag, expect) {
+async function verifyStored(f, leadKey, tag, expect) {
   const s = await state();
-  const q = s.webhook.filter((w) => w.body.stage === "qualified" && w.body.lead.email === leadEmail);
+  const q = s.webhook.filter((w) => w.body.stage === "qualified" && (w.body.lead.email === leadKey || w.body.lead.phone === leadKey));
   check(`${tag} webhook: one qualified lead, signature valid`, q.length === 1 && q[0].sigOk, `count=${q.length} sig=${q[0]?.sigOk}`);
   const b = q[0]?.body ?? {};
   check(`${tag} webhook: funnel/offer/audience`, b.funnel === (f === "b2c" ? "B2C" : "B2B") && b.offer === expect.offer, JSON.stringify([b.funnel, b.offer]));
   check(`${tag} webhook: campaign + UTM attribution`, b.attribution?.campaign === expect.campaign && b.attribution?.utm_source === "ssanz" && b.attribution?.utm_medium === "email" && b.attribution?.utm_campaign === "nov" && !!b.attribution?.landingPath, JSON.stringify(b.attribution));
   check(`${tag} webhook: consent + labelled answers`, b.consent?.given === true && /contact me/.test(b.consent?.text ?? "") && Object.values(b.answers ?? {}).every((a) => a.question && a.label), JSON.stringify(b.consent));
   const row = s.supabase[b.leadId];
-  check(`${tag} supabase: qualified row stored (pending)`, !!row && row.booking_status === "pending" && row.lead?.email === leadEmail && row.offer === expect.offer, JSON.stringify(row)?.slice(0, 200));
+  check(`${tag} supabase: qualified row stored (pending)`, !!row && row.booking_status === "pending" && (row.lead?.email === leadKey || row.lead?.phone === leadKey) && row.offer === expect.offer, JSON.stringify(row)?.slice(0, 200));
   return b;
 }
 async function verifyBooked(f, leadId, tag, status = "booked") {
@@ -157,7 +159,7 @@ async function verifyBooked(f, leadId, tag, status = "booked") {
   const u = s.webhook.filter((w) => w.body.stage === "booking_update" && w.body.leadId === leadId);
   check(`${tag} webhook: booking update (${status}) with same lead id`, u.length === 1 && u[0].sigOk && u[0].body.booking.status === status, `count=${u.length}`);
   const row = s.supabase[leadId];
-  check(`${tag} supabase: row merged, booking ${status}, lead kept`, row?.booking_status === status && !!row?.lead?.name && !!row?.answers, JSON.stringify(row)?.slice(0, 160));
+  check(`${tag} supabase: row merged, booking ${status}, lead kept`, row?.booking_status === status && !!(row?.lead?.name || row?.lead?.phone) && !!row?.answers, JSON.stringify(row)?.slice(0, 160));
 }
 
 async function finish(page, errors, tag, f, dev, extra = {}) {
@@ -268,7 +270,7 @@ async function b2c(browser, dev) {
   check(`${tag} logic: price hesitation adds the follow-up`, true);
   await next(page, dev, /^Skip/); // optional → skip
   await at(page, /Where should we send/);
-  await contactStep(page, dev, "b2c", { fields: { name: "Sam Parent" }, email: "sam.parent@example.com", phone: "" }, tag);
+  await contactStep(page, dev, "b2c", { fields: { name: "Sam Parent" }, badEmail: "nope", email: "sam.parent@example.com", phone: "" }, tag);
   const lead = await verifyStored("b2c", "sam.parent@example.com", tag, { offer: "student-ai-residency", campaign: `e2e-b2c-${dev}` });
   const iframeSrc = await dlg(page).locator("iframe").getAttribute("src");
   const u = new URL(iframeSrc);
@@ -298,43 +300,31 @@ async function b2b(browser, dev) {
   await landing(page, "b2b", dev, tag);
   await ytVsl(page, dev, tag);
   await openApp(page, dev, "b2b");
-  await at(page, /Tell us about your school/); await next(page, dev, /^Begin/);
+  await at(page, /Let’s find a time/); await next(page, dev, /^Begin/);
   await at(page, /What type of school/);
-  await choose(page, dev, "School group or network");
-  await at(page, /How many schools are in the group/);
-  check(`${tag} logic: school group inserts the group-size question`, true);
-  await press(dlg(page).getByRole("button", { name: "Back to previous question" }), dev); await at(page, /What type of school/);
-  check(`${tag} back: previous answer preserved`, (await opt(page, "School group or network").getAttribute("aria-checked")) === "true");
+  check(`${tag} intake: three tap questions + phone (progress has 5 stops incl. intro and calendar)`, (await dlg(page).locator("[role=progressbar]").getAttribute("aria-valuemax")) === "5", await dlg(page).locator("[role=progressbar]").getAttribute("aria-valuemax"));
   await choose(page, dev, "Boarding school"); await sleep(80);
   await press(dlg(page).getByRole("button", { name: "Back to previous question" }), dev); await sleep(900);
-  check(`${tag} auto-advance: Back during the delay cancels it`, /Tell us about your school/.test(await dlg(page).locator("h2").first().textContent()));
+  check(`${tag} auto-advance: Back during the delay cancels it`, /Let’s find a time/.test(await dlg(page).locator("h2").first().textContent()));
   await next(page, dev, /^Begin/); await at(page, /What type of school/);
-  await next(page, dev, /^Next/); await at(page, /What is your role/);
-  check(`${tag} logic: boarding school skips the group-size question`, true);
-  if (dev === "desktop") await chooseKey(page, "Another role"); else await choose(page, dev, "Another role");
-  await at(page, /What’s your role/);
-  await next(page, dev); await sleep(300);
-  check(`${tag} validation: required free-text role`, /fill this in/i.test(await dlg(page).locator("[aria-live=assertive]").textContent()));
-  await dlg(page).locator("input").fill("Dean of studies"); await next(page, dev);
-  await at(page, /how many teachers/);
-  await choose(page, dev, "20–50"); await at(page, /Where are your teachers with AI/);
-  await choose(page, dev, "Some use it, with no shared approach"); await at(page, /workshops to achieve/);
-  for (const l of ["Confidence using AI day to day", "Less time on planning and admin", "Safe, responsible classroom use"]) await choose(page, dev, l, "checkbox");
-  check(`${tag} multi: max 2 enforced`, (await dlg(page).locator("button[role=checkbox][aria-checked=true]").count()) === 2);
-  await next(page, dev, /^OK/); await at(page, /When would you like to get started/);
-  await choose(page, dev, "Next term"); await at(page, /Where should we send/);
-  await contactStep(page, dev, "b2b", { fields: { institution: "Oak Hall School", website: "oakhall.edu", name: "Pat Lee" }, email: "pat.lee@gmail.com", phone: "" }, tag);
-  const lead = await verifyStored("b2b", "pat.lee@gmail.com", tag, { offer: "teacher-ai-workshops", campaign: `e2e-b2b-${dev}` });
-  check(`${tag} webhook: school fields + personal-email flag`, lead.lead.institution === "Oak Hall School" && lead.lead.website === "https://oakhall.edu" && lead.lead.personalEmailDomain === true, JSON.stringify(lead.lead));
-  check(`${tag} webhook: answers carry the new workshop questions`, ["type", "role", "roleOther", "teachers", "experience", "goals", "timeframe"].every((k) => k in lead.answers) && !("campuses" in lead.answers), Object.keys(lead.answers).join(","));
+  check(`${tag} back: previous answer preserved + Next shown`, (await opt(page, "Boarding school").getAttribute("aria-checked")) === "true" && (await dlg(page).getByRole("button", { name: /^Next/ }).count()) === 1);
+  await next(page, dev, /^Next/); await at(page, /how many teachers/);
+  if (dev === "desktop") await chooseKey(page, "20–50"); else await choose(page, dev, "20–50");
+  await at(page, /When would you like to get started/);
+  await choose(page, dev, "Next term"); await at(page, /best number/);
+  check(`${tag} intake: asks for a phone number only (no name, email or school fields)`, (await dlg(page).locator("input[id^=f-]").evaluateAll((e) => e.map((x) => x.id))).join() === "f-phone");
+  await contactStep(page, dev, "b2b", { fields: {}, phone: "+1 (555) 010-2030" }, tag);
+  const lead = await verifyStored("b2b", "+1 (555) 010-2030", tag, { offer: "teacher-ai-workshops", campaign: `e2e-b2b-${dev}` });
+  check(`${tag} webhook: phone captured, no name/email (the calendar collects those)`, lead.lead.phone === "+1 (555) 010-2030" && lead.lead.email === null && lead.lead.name === null, JSON.stringify(lead.lead));
+  check(`${tag} webhook: answers are exactly type, teachers, timeframe`, Object.keys(lead.answers).sort().join() === "teachers,timeframe,type", Object.keys(lead.answers).join(","));
   const src = new URL(await dlg(page).locator("iframe").getAttribute("src"));
-  check(`${tag} calendar: Calendly embed params + UTM passthrough`, src.hostname === "calendly.com" && src.searchParams.get("embed_domain") === "localhost" && src.searchParams.get("embed_type") === "Inline" && src.searchParams.get("utm_campaign") === "nov" && src.searchParams.get("name") === "Pat Lee", src.toString());
+  check(`${tag} calendar: Calendly embed params + UTM passthrough (no prefill: we hold no name/email)`, src.hostname === "calendly.com" && src.searchParams.get("embed_domain") === "localhost" && src.searchParams.get("embed_type") === "Inline" && src.searchParams.get("utm_campaign") === "nov" && src.searchParams.get("name") === null, src.toString());
   check(`${tag} calendar: no manual "I booked" shortcut for Calendly (auto-detected)`, (await page.getByText("I’ve booked my time").count()) === 0 && (await page.getByText("Email me times instead").count()) === 1);
   if (dev === "mobile") check(`${tag} mobile: booking step fits`, await dialogFits(page));
   await shot(page, `${tag}-booking`.replace("/", "_"));
   await press(dlg(page).frameLocator("iframe").locator("#confirm"), dev);   // stub posts calendly.event_scheduled from the calendly.com origin
   await page.waitForURL("**/schools/confirmed");
-  await page.waitForFunction(() => /Thank you, Pat/.test(document.querySelector("h1")?.textContent ?? ""));
+  await page.waitForFunction(() => /Thank you/.test(document.querySelector("h1")?.textContent ?? ""));
   const ct = await page.locator("main").innerText();
   check(`${tag} confirmation: personalised workshop content, no student products`, /workshop conversation/i.test(ct) && /what we’ll discuss/i.test(ct) && (await page.locator("main img").count()) === 0 && !/marketplace|\$\d/i.test(ct));
   check(`${tag} confirmation: fits viewport`, await noHScroll(page));

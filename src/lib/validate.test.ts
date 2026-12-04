@@ -36,14 +36,20 @@ test("b2c rejects missing consent and bad option", () => {
   assert.ok(!validateAll(b2c, { ...base, gain: ["a", "b", "c"], contact }).ok);
 });
 
-test("b2b conditional campuses + role other", () => {
-  const base = { type: "network", campuses: "2-3", role: "other", roleOther: "Dean", teachers: "20-50", experience: "new", goals: ["confidence", "time"], timeframe: "term",
-    contact: { institution: "Oak Hall", website: "oakhall.edu", name: "A B", email: "a@oak.edu", consent: "yes" } };
+test("b2b: three taps + a phone number is a complete lead; phone and consent are required", () => {
+  const base = { type: "boarding", teachers: "20-50", timeframe: "term", contact: { phone: "+1 (555) 010-2030", consent: "yes" } };
   assert.ok(validateAll(b2b, base).ok);
-  const { campuses, ...noCampuses } = base;
-  assert.ok(!validateAll(b2b, noCampuses).ok);              // network requires campuses
-  assert.ok(validateAll(b2b, { ...noCampuses, type: "boarding", role: "head", roleOther: undefined } as never).ok); // both conditionals hidden
-  assert.ok(!validateAll(b2b, { ...base, goals: ["a", "b", "c"] }).ok); // max 2
+  assert.equal(b2b.application.questions.filter((q) => q.showIf).length, 0); // nothing conditional: no friction
+  assert.ok(!validateAll(b2b, { ...base, contact: { phone: "", consent: "yes" } }).ok);          // phone required
+  assert.ok(!validateAll(b2b, { ...base, contact: { phone: "abc", consent: "yes" } }).ok);       // phone must look like a phone
+  assert.ok(!validateAll(b2b, { ...base, contact: { phone: "+1 555 010 2030", consent: "" } }).ok); // consent required
+  assert.ok(!validateAll(b2b, { ...base, teachers: "9999" }).ok);
+});
+
+test("b2b collects no name, email or school on our form (the calendar does)", () => {
+  const contact = b2b.application.questions.find((q) => q.id === "contact");
+  assert.ok(contact && contact.kind === "fields");
+  assert.deepEqual(contact.fields.map((f) => f.name), ["phone"]);
 });
 
 test("b2b is the teacher-workshop offer and carries no student-product or pricing content", () => {
