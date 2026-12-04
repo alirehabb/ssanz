@@ -49,13 +49,13 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [muted, setMuted] = useState(false), [cc, setCc] = useState(false);
   const usesYoutube = Boolean(youtube) && !src && !webm;
   const hasVideo = Boolean(src || webm || youtube);
-  const ytFrame = useRef<HTMLIFrameElement>(null);
+  const [ytEl, setYtEl] = useState<HTMLIFrameElement | null>(null); // state, not a ref: the iframe mounts after the poster's exit animation, and the effect must re-run then
   const ytPlayer = useRef<YTPlayer | null>(null);
   const [ytError, setYtError] = useState(false);
 
   // YouTube: attach the IFrame API to the embed so the same analytics events fire as for a file. If the API is blocked the embed still plays.
   useEffect(() => {
-    if (!usesYoutube || mode !== "playing") return;
+    if (!usesYoutube || mode !== "playing" || !ytEl) return;
     let poll: ReturnType<typeof setInterval> | undefined, dead = false;
     const milestones = () => {
       const p = ytPlayer.current, d = p?.getDuration();
@@ -65,8 +65,8 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
       if (pct >= 95 && !fired.current.has(95)) { fired.current.add(95); track("vsl_completed", funnel, { vsl_percent: 95 }); }
     };
     loadYT().then((YT) => {
-      if (dead || !ytFrame.current) return;
-      ytPlayer.current = new YT.Player(ytFrame.current, { events: {
+      if (dead) return;
+      ytPlayer.current = new YT.Player(ytEl, { events: {
         onStateChange: (e) => {
           clearInterval(poll);
           if (e.data === 1) { setEnded(false); if (!fired.current.has(0)) { fired.current.add(0); track("vsl_started", funnel); } poll = setInterval(milestones, 500); }
@@ -76,7 +76,7 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
       } });
     }).catch(() => {});
     return () => { dead = true; clearInterval(poll); ytPlayer.current = null; };
-  }, [usesYoutube, mode, funnel]);
+  }, [usesYoutube, mode, funnel, ytEl]);
 
   const start = () => { if (!hasVideo) { setMode("placeholder"); return; } setFailed(false); setEnded(false); setMode("playing"); };
   useEffect(() => { if (mode === "playing") vref.current?.play().catch(() => setPlaying(false)); }, [mode]);
@@ -190,7 +190,7 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
 
         {mode === "playing" && usesYoutube && (
           <motion.div key="yt" className="absolute inset-0 bg-black" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.45 }}>
-            <iframe ref={ytFrame} title={title} className="absolute inset-0 h-full w-full" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
+            <iframe ref={setYtEl} title={title} className="absolute inset-0 h-full w-full" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               src={`https://www.youtube-nocookie.com/embed/${youtube}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} />
             {(ytError || ended) && (
