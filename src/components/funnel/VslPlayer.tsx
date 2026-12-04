@@ -10,8 +10,15 @@ const MILESTONES = [25, 50, 75] as const;
 
 // Minimal typing for the parts of the YouTube IFrame API we use.
 interface YTPlayer { getCurrentTime(): number; getDuration(): number; seekTo(s: number, allowSeekAhead: boolean): void; playVideo(): void }
-interface YTApi { Player: new (el: HTMLIFrameElement, o: { events: { onStateChange: (e: { data: number }) => void; onError: () => void } }) => YTPlayer }
+interface YTApi { Player: new (el: HTMLIFrameElement, o: { events: { onStateChange: (e: { data: number }) => void; onError: (e: { data: number }) => void } }) => YTPlayer }
 declare global { interface Window { YT?: YTApi; onYouTubeIframeAPIReady?: () => void } }
+// YouTube IFrame API error codes: https://developers.google.com/youtube/iframe_api_reference#onError
+const ytReason = (c: number) =>
+  c === 101 || c === 150 ? `YouTube error ${c}: the video owner has turned off embedding.`
+  : c === 100 ? "YouTube error 100: the video is private or has been removed."
+  : c === 2 ? "YouTube error 2: invalid video settings."
+  : c === 5 ? "YouTube error 5: the player hit an HTML5 error."
+  : "YouTube couldn’t play this video here.";
 let ytApi: Promise<YTApi> | null = null;
 const loadYT = () => (ytApi ??= new Promise<YTApi>((resolve, reject) => {
   if (window.YT?.Player) return resolve(window.YT);
@@ -51,7 +58,7 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
   const hasVideo = Boolean(src || webm || youtube);
   const [ytEl, setYtEl] = useState<HTMLIFrameElement | null>(null); // state, not a ref: the iframe mounts after the poster's exit animation, and the effect must re-run then
   const ytPlayer = useRef<YTPlayer | null>(null);
-  const [ytError, setYtError] = useState(false);
+  const [ytError, setYtError] = useState<number | null>(null); // YouTube error code; shown so the video owner can see what to fix
 
   // YouTube: attach the IFrame API to the embed so the same analytics events fire as for a file. If the API is blocked the embed still plays.
   useEffect(() => {
@@ -72,7 +79,7 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
           if (e.data === 1) { setEnded(false); if (!fired.current.has(0)) { fired.current.add(0); track("vsl_started", funnel); } poll = setInterval(milestones, 500); }
           else if (e.data === 0) { setEnded(true); if (!fired.current.has(95)) { fired.current.add(95); track("vsl_completed", funnel, { vsl_percent: 100 }); } }
         },
-        onError: () => setYtError(true),
+        onError: (e) => { setYtError(e?.data ?? 0); console.warn("[vsl] YouTube player error", e?.data); },
       } });
     }).catch(() => {});
     return () => { dead = true; clearInterval(poll); ytPlayer.current = null; };
@@ -193,13 +200,14 @@ export function VslPlayer({ funnel, title, kicker, art, posterImage, src, webm, 
             <iframe ref={setYtEl} title={title} className="absolute inset-0 h-full w-full" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               src={`https://www.youtube-nocookie.com/embed/${youtube}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} />
-            {(ytError || ended) && (
+            {(ytError !== null || ended) && (
               <div className="absolute inset-0 grid place-items-center bg-night/90 p-6 text-center text-white">
                 <div className="max-w-md">
-                  <p className="display text-3xl sm:text-4xl">{ytError ? "The video couldn’t load." : "Ready to take the next step?"}</p>
+                  <p className="display text-3xl sm:text-4xl">{ytError !== null ? "The video couldn’t load." : "Ready to take the next step?"}</p>
+                  {ytError !== null && <p className="mt-2 text-xs text-white/50">{ytReason(ytError)}</p>}
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <button onClick={onCta} className="group inline-flex min-h-12 items-center gap-2.5 rounded-full bg-white px-6 py-3 text-[0.95rem] font-semibold text-ink hover:bg-wash">{ctaLabel}<Arrow className="transition-transform group-hover:translate-x-1" /></button>
-                    {ytError
+                    {ytError !== null
                       ? <a href={`https://youtu.be/${youtube}`} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/30 px-5 py-3 text-sm font-semibold hover:border-white">Watch on YouTube</a>
                       : <button onClick={() => { setEnded(false); ytPlayer.current?.seekTo(0, true); ytPlayer.current?.playVideo(); }} className="rounded-full border border-white/30 px-5 py-3 text-sm font-semibold hover:border-white">Watch again</button>}
                   </div>

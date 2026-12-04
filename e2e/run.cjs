@@ -198,7 +198,8 @@ async function ytVsl(page, dev, tag) {
   const pr = ev.filter((e) => e.event === "vsl_progress").map((e) => e.vsl_percent);
   check(`${tag} VSL analytics: started once, progress 25/50/75, completed once`, ev.filter((e) => e.event === "vsl_started").length === 1 && [25, 50, 75].every((m) => pr.includes(m)) && ev.filter((e) => e.event === "vsl_completed").length === 1, JSON.stringify(ev));
   check(`${tag} VSL: end-card CTA appears when the video ends`, await page.getByText("Ready to take the next step?").isVisible());
-  await page.evaluate(() => window.__yt.o.events.onError());
+  await page.evaluate(() => window.__yt.o.events.onError({ data: 150 }));
+  check(`${tag} VSL: embed failure shows YouTube's error code and cause`, await page.getByText("YouTube error 150: the video owner has turned off embedding.").isVisible());
   check(`${tag} VSL: embed failure offers a Watch-on-YouTube link`, (await page.getByRole("link", { name: "Watch on YouTube" }).getAttribute("href")) === "https://youtu.be/SF2ItI9j8N0" && (await page.getByText("The video couldn’t load.").isVisible()));
   await press(page.locator('[role=region][aria-label^="Video"] button', { hasText: "Book a workshop conversation" }), dev);
   await dlg(page).waitFor();
