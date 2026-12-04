@@ -1,9 +1,26 @@
 import type { FunnelId } from "@/config/types";
 import type { Attribution } from "./attribution";
 
+/**
+ * Google's shareable booking link (calendar.google.com/appointments/schedules/<id>) sends x-frame-options: SAMEORIGIN, so it cannot be embedded.
+ * The embeddable form is /calendar/appointments/schedules/<id>?gv=true; convert so either link can be pasted into the env var.
+ */
+export function normalizeCalendarUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.hostname === "calendar.google.com" && /\/appointments\/schedules\//.test(u.pathname)) {
+      u.pathname = u.pathname.replace(/^\/(?:calendar\/)?(?:u\/\d+\/)?appointments\//, "/calendar/appointments/");
+      u.searchParams.set("gv", "true");
+    }
+    return u.toString();
+  } catch { return url; }
+}
+
 /** Literal env access so Next inlines the values. Unset → the booking step shows an honest fallback. */
-export const calendarUrl = (f: FunnelId): string | undefined =>
-  (f === "b2c" ? process.env.NEXT_PUBLIC_CALENDAR_URL_B2C : process.env.NEXT_PUBLIC_CALENDAR_URL_B2B) || process.env.NEXT_PUBLIC_CALENDAR_URL || undefined; // one shared link works for both funnels
+export const calendarUrl = (f: FunnelId): string | undefined => {
+  const raw = (f === "b2c" ? process.env.NEXT_PUBLIC_CALENDAR_URL_B2C : process.env.NEXT_PUBLIC_CALENDAR_URL_B2B) || process.env.NEXT_PUBLIC_CALENDAR_URL; // one shared link works for both funnels
+  return raw ? normalizeCalendarUrl(raw) : undefined;
+};
 
 export const isCalendly = (url: string) => { try { const h = new URL(url).hostname; return h === "calendly.com" || h.endsWith(".calendly.com"); } catch { return false; } };
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { validateAll, validateField, normalizeUrl, visibleQuestions } from "./validate";
 import { b2c } from "../config/b2c";
 import { b2b } from "../config/b2b";
-import { calendarSrc, isCalendly } from "./calendar";
+import { calendarSrc, isCalendly, normalizeCalendarUrl } from "./calendar";
 
 const contact = { name: "Sam Parent", email: "sam@example.com", consent: "yes" };
 
@@ -73,4 +73,13 @@ test("calendar src: prefill, utm passthrough, Calendly embed params", () => {
   assert.equal(new URL(calendarSrc("https://cal.com/x", { name: "", email: "" }, a, "h", "schools")).searchParams.get("utm_content"), "schools"); // shared calendar: funnel tag
   assert.equal(new URL(calendarSrc("https://cal.com/x", { name: "", email: "" }, { ...a, utm_content: "v2" }, "h", "schools")).searchParams.get("utm_content"), "v2"); // never overrides a campaign utm_content
   assert.ok(isCalendly("https://calendly.com/x") && isCalendly("https://sub.calendly.com/x") && !isCalendly("https://evilcalendly.com/x"));
+});
+
+test("Google appointment links are converted to the embeddable form; other links untouched", () => {
+  const id = "AcZss123";
+  const want = `https://calendar.google.com/calendar/appointments/schedules/${id}?gv=true`;
+  for (const u of [`https://calendar.google.com/appointments/schedules/${id}`, `https://calendar.google.com/calendar/appointments/schedules/${id}`, `https://calendar.google.com/calendar/u/0/appointments/schedules/${id}`, `https://calendar.google.com/appointments/schedules/${id}?gv=true`])
+    assert.equal(normalizeCalendarUrl(u), want, u);
+  assert.equal(normalizeCalendarUrl("https://calendly.com/flinto/intro"), "https://calendly.com/flinto/intro");
+  assert.equal(normalizeCalendarUrl("not a url"), "not a url");
 });
